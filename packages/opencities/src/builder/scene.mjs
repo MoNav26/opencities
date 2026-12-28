@@ -236,8 +236,11 @@ export function includeCompleted(map, ids) {
 /** Meters from the ground to the top of a mapped tree. Few have a height on the map, so the rest get a usual one for a street. */
 export const treeHeight = (e) => Math.min(30, Math.max(3, number(e.tags.height) ?? 6 + 5 * roll(e.id, 2)));
 
-/** `canopy` says whether a spot is under a treetop in the aerial photo. Without one, trees fill the mapped woods evenly. */
-export function buildScene({ center, reach, kind, map, hills = null, bridges = [], models = [], planted = [], dryTrees = false, neatTrees = false, treeless = [], measured = false, canopy = null, leafy = false, most = mostFor(reach), beyond = null, fame = {}, home, towers = false, more = [], looked = [], treeline = Infinity, raised = null }) {
+/** `canopy` says whether a spot is under a treetop in the aerial photo. Without one, trees fill the mapped woods evenly.
+ * Optional onHouseGroup receives { first, count, houses } for each group of two or more.
+ * Replace that range of this build's scene.buildings together. Each house is
+ * [height, x, y, ...] in half meters, without an id or other source tags. */
+export function buildScene({ center, reach, kind, map, hills = null, bridges = [], models = [], planted = [], dryTrees = false, neatTrees = false, treeless = [], measured = false, canopy = null, leafy = false, most = mostFor(reach), beyond = null, fame = {}, home, towers = false, more = [], looked = [], treeline = Infinity, raised = null, onHouseGroup }) {
   const p = project(center), half = halfOf(reach), h = half * 2, far = reach * 2, known = knownBridges([...bridges, ...roadsOver(models)], p);
   const line = (g) => (g ?? []).filter(Boolean).map(p.to);
   // On a wide map people look from a few spots, given as [lat, lon], and not from the middle.
@@ -371,7 +374,7 @@ export function buildScene({ center, reach, kind, map, hills = null, bridges = [
   // Where a survey gives each house its true walls, the ones nearest the center keep them too, and only those further out are joined.
   const near = single ? [] : houses.filter((b) => b.own).map((b) => [Math.hypot(...middle(b.ring)), b]).sort((a, b) => a[0] - b[0]).slice(0, Math.round(most * OWN)).map(([, b]) => b), kept = new Set(near), rest = near.length ? houses.filter((b) => !kept.has(b)) : houses;
   const alone = (b) => ({ ring: b.ring, height: b.height, houses: 1, from: b });
-  const blocks = single ? houses.map(alone) : houses.length ? [...near.map(alone), ...mergeHouses(rest, map.ground.filter((e) => e.type === "way" && ROADS[e.tags?.highway] && e.tags.tunnel !== "yes").map((e) => line(e.geometry)), h, most - near.length, hills ? groundFrom(hills) : null, squareBlocks(center))] : [];
+  const blocks = single ? houses.map(alone) : houses.length ? [...near.map(alone), ...mergeHouses(rest, map.ground.filter((e) => e.type === "way" && ROADS[e.tags?.highway] && e.tags.tunnel !== "yes").map((e) => line(e.geometry)), h, most - near.length, hills ? groundFrom(hills) : null, squareBlocks(center), Boolean(onHouseGroup))] : [];
 
   // Some mappers say in a note that they drew a section from Google's pictures. Nothing here may come from those.
   const closed = (t) => Object.entries(t).some(([k, v]) => /^(note|source|description|comment)/.test(k) && /google/i.test(v));
@@ -454,7 +457,12 @@ export function buildScene({ center, reach, kind, map, hills = null, bridges = [
   // A house that keeps its own outline keeps its measured roof too.
   const roofed = new Set(single ? houses.filter((b) => b.official?.rise) : []);
   for (const b of roofed) parts.push([...roofRow({ ...b, how: 0 }, joined, roll(b.n, 6)), numberFor(0), 0, ...b.ring.flat()]);
-  for (const b of blocks) if (!covered.has(b.from) && !roofed.has(b.from)) buildings.push([0, Math.round(b.height * 2), ...b.ring.flat()]);
+  for (const b of blocks) if (!covered.has(b.from) && !roofed.has(b.from)) {
+    // Indices refer to this exact scene, after named buildings and single
+    // houses. A detail file can use them without changing the distant map.
+    if (b.detail) onHouseGroup({ first: buildings.length, ...b.detail });
+    buildings.push([0, Math.round(b.height * 2), ...b.ring.flat()]);
+  }
   const stones = stonesIn(center);
   if (stones) for (const p of parts) p[6] = stones[p[6]] ?? p[6];
 

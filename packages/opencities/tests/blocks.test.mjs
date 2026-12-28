@@ -28,6 +28,39 @@ test("blocks never cross a street", () => {
   assert.ok(out.every((b) => !inside([0, 9], b.ring)));
 });
 
+test("disconnected blocks carry one set of house outlines, without source tags", () => {
+  const houses = [0, 22, 80, 102].map((x, i) => ({ ring: box(x, 0, 20), height: 5 + i, t: { name: "private" } }));
+  const plain = mergeHouses(houses, [], 200, 1);
+  const detailed = mergeHouses(houses, [], 200, 1, null, false, true);
+  assert.equal(detailed.length, 2);
+  assert.deepEqual(detailed.map(({ detail, ...block }) => block), plain);
+  assert.deepEqual(detailed[0].detail, { count: 2, houses: houses.map((b) => [b.height * 2, ...b.ring.flat()]) });
+  assert.equal(detailed[1].detail, undefined);
+});
+
+test("close houses address their own scene rows and leave the distant scene unchanged", () => {
+  const more = [0, 1, 2, 3, 4, 5].map((i) => ({
+    m: 4 + i, own: i === 0, ring: box(i * 14, 80, 12).map(([x, y]) => [x / 111320, y / 111320]),
+  }));
+  const build = (most, onHouseGroup) => buildScene({ center: [0, 0], reach: 1000, kind: "city", map: { buildings: [], parts: [], ground: [] }, more, most, onHouseGroup });
+  const groups = [], save = (group) => groups.push(group);
+  build(6, save);
+  assert.equal(groups.length, 0);
+  const { scene } = build(3, save);
+  assert.deepEqual(scene, build(3).scene);
+  assert.equal(groups[0].first, 1);
+  const rows = new Set();
+  for (const { first, count, houses } of groups) {
+    assert.ok(houses.length > 1);
+    for (let i = first; i < first + count; i++) {
+      assert.equal(scene.buildings[i][0], 0);
+      assert.ok(!rows.has(i));
+      rows.add(i);
+    }
+  }
+  assert.deepEqual(groups.flatMap((g) => g.houses.map((h) => h[0])).sort((a, b) => a - b), [10, 12, 14, 16, 18]);
+});
+
 test("a jagged row of houses gives a block with few corners", () => {
   const rings = [0, 1, 2, 3, 4, 5].map((i) => box(i * 20, i % 2 ? 6 : 0, 20)), out = outlineOf(rings);
   assert.equal(out.length, 1);

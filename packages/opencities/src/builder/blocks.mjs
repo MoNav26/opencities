@@ -70,7 +70,7 @@ export function outlineOf(rings, free = () => true, square = false) {
 }
 
 /** Joins small buildings into about `wanted` blocks that never cross a street, and that are smaller on a steep hill, where `up` gives the ground's height. Each stands as high as the middle one of its houses. */
-export function mergeHouses(houses, lines, h, wanted, up = null, square = false) {
+export function mergeHouses(houses, lines, h, wanted, up = null, square = false, keepHouses = false) {
   const piece = betweenStreets(lines, h), groups = new Map(), out = [], most = Math.max(4, Math.ceil((houses.length / wanted) * 1.5));
   for (const b of houses) {
     const c = middle(b.ring), k = [c, ...b.ring].map(piece).find((v) => v > 0) ?? -1;
@@ -86,7 +86,17 @@ export function mergeHouses(houses, lines, h, wanted, up = null, square = false)
     }
     const height = median(list.map((b) => b.height));
     if (list.length === 1) out.push({ ring: list[0].ring, height, houses: 1 });
-    else for (const ring of outlineOf(list.map((b) => b.ring), (q) => piece(q) === k, square)) out.push({ ring, height, houses: list.length });
+    else {
+      const rings = outlineOf(list.map((b) => b.ring), (q) => piece(q) === k, square);
+      const first = out.length;
+      for (const ring of rings) out.push({ ring, height, houses: list.length });
+      // A single group can make several disconnected outlines. Replace all of
+      // them together, and store the source houses only once. Keep no tags.
+      if (keepHouses && rings.length) out[first].detail = {
+        count: rings.length,
+        houses: list.map((b) => [Math.round(b.height * 2), ...b.ring.flat()]),
+      };
+    }
   };
   for (const [k, list] of groups) split(list, k);
   return out;
