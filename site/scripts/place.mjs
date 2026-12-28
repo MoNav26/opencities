@@ -15,6 +15,7 @@ import { planLights } from "../../packages/opencities/src/engine/open-plan.ts";
 import { pack, packRows } from "../../packages/opencities/src/engine/pack.ts";
 import { zeroOf } from "../../packages/opencities/src/engine/sea.mjs";
 import { cut } from "../../packages/opencities/src/engine/squares.ts";
+import { houseFiles } from "../../packages/opencities/src/builder/house-files.mjs";
 import { lookOf } from "../../packages/opencities/src/engine/styles.ts";
 import { withLook } from "../../packages/opencities/src/look.mjs";
 import { STREAMED } from "../../packages/opencities/src/streamed.mjs";
@@ -27,7 +28,7 @@ const integrity = (data) => `sha256-${createHash("sha256").update(data).digest("
 
 /** The files that a place adds to its own folder, by name, and what the other places and lists need to know about it.
  *  `near` are the contributed buildings of the maps it touches, `spans` the decks it shares, and `touches` says whether another map is close. */
-export async function makePlace({ id, folder, near, spans, touches, preview, sharp, makeScenery }) {
+export async function makePlace({ id, folder, near, spans, touches, preview, sharp, makeScenery, houseGroups }) {
   const files = new Map(), place = withLook(folder, json(join(folder, "place.json")));
   const read = (kind) => (existsSync(join(folder, kind)) ? readdirSync(join(folder, kind)).filter((f) => f.endsWith(".json")).map((f) => json(join(folder, kind, f))) : []);
   const edits = { buildings: Object.fromEntries(read("buildings").map((b) => [b.id, b])), businesses: read("businesses") };
@@ -85,8 +86,16 @@ export async function makePlace({ id, folder, near, spans, touches, preview, sha
   // Every section of a very detailed building, for people who come close.
   }), ...[...details].map(([id, own]) => [id, JSON.stringify(own)]), ...later];
   for (const [name, text] of parts) hash.update(name).update(text);
+  // Only opt in with groups from this same build, after local footprint checks.
+  // The whole-map fallback and older viewers still have every distant block.
+  const houses = !stream && houseGroups?.length && !existsSync(join(folder, "christmas.json")) ? houseFiles(original, houseGroups) : null;
+  if (houses) {
+    hash.update(JSON.stringify(houses.index));
+    for (const [name, text] of houses.files) hash.update(name).update(text);
+  }
   // The folder is named after what is in it, so browsers can keep the files for good.
   const made = hash.digest("hex").slice(0, 12);
+  if (houses) for (const [name, text] of houses.files) files.set(`squares/${made}/${name}`, text);
   for (const [name, text] of parts) files.set(`squares/${made}/${name}.json`, text);
   // Tiny photos to look at while the real ones load.
   if (place.photos) for (const n of ["near", "mid", "far"]) files.set(`${n}-first.webp`, await sharp(join(folder, `${n}-small.webp`)).resize(512).webp({ quality: 60 }).toBuffer());
@@ -97,7 +106,7 @@ export async function makePlace({ id, folder, near, spans, touches, preview, sha
   if (lights) files.set("hours.json", JSON.stringify(lights));
   // On the site, trees and photos still load whole. By tiles, Philadelphia lost its distant woods and sharp ground.
   const scenery = await makeScenery?.();
-  const squares = { made, spots, ...(!stream && { packed: true }), ...(stream && { stream, baseIntegrity: integrity(baseText), sceneIntegrity: integrity(scene), scenery }) };
+  const squares = { made, spots, ...(houses && { houses: houses.index }), ...(!stream && { packed: true }), ...(stream && { stream, baseIntegrity: integrity(baseText), sceneIntegrity: integrity(scene), scenery }) };
   const landmarks = placeLandmarks(place, drawn, existsSync(join(folder, "sights.json")) ? json(join(folder, "sights.json")).sights : {});
   // Only what the search needs: roaming still reads the whole street.json.
   if (existsSync(join(folder, "street.json"))) files.set("shops.json", JSON.stringify(shopList(json(join(folder, "street.json")).shops)));

@@ -1,4 +1,5 @@
 import { meaning } from "./gesture.ts";
+import { houseLayer } from "./houses.ts";
 import { sunFlare } from "./flare.ts";
 import { carVertex } from "./shaders.ts";
 import { vehicleFrame, type VehiclePose } from "./vehicle.ts";
@@ -720,7 +721,7 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
   let close: ReturnType<typeof import("./near.ts").nearby> | null = null;
   const sights: import("./near.ts").Spot[] = [];
   let looking = false, closeEpoch = 0;
-  const rewall = (rows: Rows) => {
+  const rewall = (rows?: Rows) => {
     every = null;
     wallVersion++;
     collisionSquares = [];
@@ -858,6 +859,7 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     // The highlight fades to an outline, so the building's own colors show.
     glow.material.opacity = still ? 0 : 0.42 * Math.max(0, Math.min(1, 2.2 - (now - chosenAt) / 900));
     edge.material.opacity = still ? 0.6 : Math.max(0.3, Math.min(1, 3 - (now - chosenAt) / 1200));
+    houses?.step(person?.at.x ?? look.x, person?.at.z ?? look.z, person || vehicle?.frame ? 0 : cam.distance);
     close?.step(renderer, camera);
     // Both eyes share one picture, which the cut between two maps can't follow yet, so a headset shows this map alone.
     if (headset) { for (const t of tags) t.node.style.visibility = "hidden"; city.clip(camera.position, city.far.value); city.before(renderer); return renderer.render(city.scene, headset.eyes); }
@@ -896,6 +898,17 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
   let opened = false, resting = false, askedForSurfaces = false;
   const wake = () => { if (!opened || resting || !visible || worn || gone() || frame) return; before = performance.now(); frame = requestAnimationFrame(draw); };
   const nudge = () => { limit(); if (still) wake(); };
+  const houses = !streaming && plan?.houses && data.joinedFrom !== undefined && !place.merry
+    ? houseLayer(plan.houses, data.joinedFrom, {
+        load: (key, signal) => large(`${within}/houses/${key}.json`, undefined, { signal }),
+        draw: (rows) => city.mountSquare({ key: "houses", box: [0, 0, 0, 0], high: 0 }, rows, false),
+        safe: (rows) => {
+          const at = person?.at;
+          return !at || !solidIn(rows, true).some((s) => apart(s.ring, at.x, -at.z) < 2);
+        },
+        change: () => { rewall(); squaresChanged(); },
+        wake,
+      }) : undefined;
 
   const squareByKey = new Map(streaming ? spots!.map((spot) => [spot.key, spot]) : []), demand = prepareDemand(streaming ? spots! : [], data.hills && streaming ? data.hills : undefined);
   const nextFocus = new THREE.Vector3();
@@ -1205,6 +1218,7 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     edge.geometry.dispose();
     edge.material.dispose();
     close?.dispose();
+    houses?.dispose();
     next?.dispose();
     flare.dispose();
     city.pictures.dispose(renderer);
@@ -1237,15 +1251,18 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
         if (!rows) throw new Error(`${key} is missing.`);
         return rows;
       };
-      const steps = (spot: Spot, rows: Rows) => [...city.square(spot, rows, shown && revealed && !still), () => {
-        here.push(rows);
-        if(rows.p.length)roofTiles.push({box:spot.box,rows});
-        closeUp(rows);
-        if (!shown) return;
-        city.send();
-        if (performance.now() - shadedAt > 2500) { city.shade(); shadedAt = performance.now(); }
-        wake();
-      }];
+      const steps = (spot: Spot, input: Rows) => {
+        const { rest: rows, steps: extra } = houses?.divide(input, here) ?? { rest: input, steps: [] };
+        return [...city.square(spot, rows, shown && revealed && !still), ...extra, () => {
+          here.push(rows);
+          if (rows.p.length) roofTiles.push({ box: spot.box, rows });
+          closeUp(rows);
+          if (!shown) return;
+          city.send();
+          if (performance.now() - shadedAt > 2500) { city.shade(); shadedAt = performance.now(); }
+          wake();
+        }];
+      };
       await breath();
       // Estimate the far edge of the opening view from its upper ray. Keep the skyline at low angles.
       const edgeAngle = goal.rise - fovFor(width,height) * Math.PI / 360;
@@ -1321,6 +1338,7 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     retryTiles() {
       streetFailed = false;
       buildingStream?.retry();
+      houses?.retry();
       city.retryScenery();
       if (selectionFailed) select(selectionFailed, true, wantedTapped);
       retryStreet?.();
@@ -1621,7 +1639,7 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     async map(canvas: HTMLCanvasElement, onGo?: () => void, /** Cities someone can go on to, named at the edge of the large map. */ next: { id: string; name: string; center: [number, number] }[] = [], /** Goes to another map: a city, or a spot past the edge of this one. */ onLeave?: (at: [lat: number, lon: number], city?: string) => void, /** Someone chose the dot of another person. */ onPerson?: (id: string) => void): Promise<SmallMap | null> {
       const { smallMap } = await import("./explore/map.ts"), who = person;
       if (!who || gone()) return null;
-      return smallMap(canvas, data, streaming ? walls : walls(), (b) => ({ name: edits.buildings[b]?.name ?? facts[b]?.name, known: Boolean(facts[b]?.wikidata) }), place.reach, {
+      return smallMap(canvas, data, streaming || houses ? walls : walls(), (b) => ({ name: edits.buildings[b]?.name ?? facts[b]?.name, known: Boolean(facts[b]?.wikidata) }), place.reach, {
         at: who.at, facing: who.facing,
         // Whoever shares a ride with this person is where they are, so they need no dot.
         others: () => (person === who && !gone() ? who.everybody().filter((o) => !o.mine).map((o) => (who.named ? o : { ...o, name: "" })) : []),
