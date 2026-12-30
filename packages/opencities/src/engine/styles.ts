@@ -58,4 +58,10 @@ export const STYLES: Record<string, Look> = {
 };
 
 /** How a place looks: its own colors, or the shared style it names. */
-export const lookOf = ({ look, style }: { look?: Look; style: string }): Look => look ?? STYLES[style] ?? STYLES.city;
+export const twinCity = (style?: string) => style === "islamabad" || style === "rawalpindi";
+export const lookOf = ({ look, style }: { look?: Look; style: string }): Look => {
+  const palette = look ?? STYLES[style] ?? STYLES.city;
+  // Only the guessed ridges use tiles. Recorded roofs are separate parts.
+  if (!twinCity(style)) return palette;
+  return { ...palette, tiles: undefined, front: { bay: 3.85, inset: .215, sill: .31, frame: .13, brick: 1.65 } };
+};

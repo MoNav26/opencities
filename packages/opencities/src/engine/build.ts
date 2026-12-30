@@ -12,6 +12,7 @@ import { type Part, partSteps, partGeometry, setBack, trimsAttic } from "./parts
 import { buildDetail, type Extras } from "./detail.ts";
 import { buildingSurfaces } from "./surfaces.ts";
 import type { Piece } from "./explore/roofs.ts";
+import { twinCity } from "./styles.ts";
 import { numbersOf, type Rows, type Spot } from "./squares.ts";
 import { type Model, modelGeometry } from "./models.ts";
 import { type Beam3, landmarkGeometry, type Taper } from "./landmarks.ts";
@@ -100,7 +101,7 @@ const UNITS_WITHIN = 1600;
 
 export type Known = (id: string | 0) => number;
 
-export function buildingGeometry(data: Pick<SceneData, "buildings" | "stadiums" | "gone" | "joinedFrom">, ground: Ground, known: Known, look?: Look, numbers = numbersOf(data.buildings.length, data.gone), localRoofs = false, packed = false) {
+export function buildingGeometry(data: Pick<SceneData, "buildings" | "stadiums" | "gone" | "joinedFrom">, ground: Ground, known: Known, look?: Look, numbers = numbersOf(data.buildings.length, data.gone), localRoofs = false, packed = false, terraces = false) {
   let foot = 0;
   const all = cornersOf({ position: 3, normal: 3, aWall: 2, aBuild: 4 });
   type About = readonly [seed: number, kind: number, facade: number, height: number];
@@ -133,7 +134,8 @@ export function buildingGeometry(data: Pick<SceneData, "buildings" | "stadiums" 
     foot = under.foot;
     const k = known(id);
     const s = (index * 7.31) % 97;
-    const facade = facadeOf(height / 2, rollOf(index, 1), look?.glass), about = [s, k, facade, h] as const;
+    const house = terraces && !k && h >= 3 && h < 13;
+    const facade = house ? FACADE.punched : facadeOf(height / 2, rollOf(index, 1), look?.glass), about = [s, k, facade, h] as const;
     const bay = bayOf(facade, k, height / 2, s, look?.front);
     // Each long wall holds a whole number of windows. Short pieces of a curve share them.
     let bays = 0;
@@ -146,12 +148,14 @@ export function buildingGeometry(data: Pick<SceneData, "buildings" | "stadiums" 
       bays = to;
     });
     // Most flat roofs sit a little below the top of the wall.
-    const deck = h > 7 ? h - 1 : h;
+    const deck = house ? h - .65 : h > 7 ? h - 1 : h;
     all.cover(THREE.ShapeUtils.triangulateShape(ring, []), (i) => put(ring[i].x, deck, -ring[i].y, UP, 0, -1, about, ring.length));
 
     // Lift housings and air handlers, sized to the roof and kept inside its edge.
     const area = Math.abs(THREE.ShapeUtils.area(ring));
-    if (h <= 7 || area < 260 || index >= (data.joinedFrom ?? Infinity)) return;
+    if (house) {
+      if (area < 88 || area > 440 || rollOf(index, 3) > .38) return;
+    } else if ((terraces && h < 14) || h <= 7 || area < 260 || index >= (data.joinedFrom ?? Infinity)) return;
     let along = new THREE.Vector2(1,0), longest=0, left=Infinity,low=Infinity,right=-Infinity,top=-Infinity,sx=0,sy=0;
     for(let i=0;i<ring.length;i++){
       const p=ring[i],q=ring[(i+1)%ring.length], dx=q.x-p.x,dy=q.y-p.y,len=Math.sqrt(dx*dx+dy*dy);
@@ -162,6 +166,13 @@ export function buildingGeometry(data: Pick<SceneData, "buildings" | "stadiums" 
     const fits = (x: number, y: number, a: number, b: number) => [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0], [0, 1], [0, -1], [1, 0], [-1, 0]].every(([i, j]) => holds(ring, x + (along.x * i * a - along.y * j * b) / 2, y + (along.y * i * a + along.x * j * b) / 2));
     const plant = [s, k, FACADE.plant, h] as const;
     const size = Math.sqrt(area), cx = sx / ring.length, cy = sy / ring.length;
+    if (house) {
+      // A small estimated stair enclosure set inside the roof terrace.
+      const offset = size * (rollOf(index, 5) - .5) * .55;
+      const x = cx + along.x * offset, y = cy + along.y * offset;
+      if (fits(x, y, 4.3, 3.7)) box(x, y, along, 3.3, 2.7, deck, 2.35, [s, k, FACADE.plain, h]);
+      return;
+    }
     const main = [Math.min(34, size * (0.34 + 0.2 * rollOf(index, 2))), Math.min(20, size * (0.2 + 0.14 * rollOf(index, 3)))];
     const housed = fits(cx, cy, main[0] + 3, main[1] + 3);
     if (housed) box(cx, cy, along, main[0], main[1], deck, h > 60 ? 5.5 : 3.6, plant);
@@ -380,7 +391,7 @@ export async function buildCity(data: SceneData, look: Look, extras: Extras & { 
   // Buildings that stand and buildings that fade in share one program. three.js would make a second one for NormalBlending, and here NoBlending looks the same.
   const paintOf = ({ PAINT, MODEL, SURFACES }: Defines, show = { value: 1 }) => {
     const material = new THREE.ShaderMaterial({
-      defines: { PAINT: 1, ...(MODEL ? { MODEL: 1 } : { SURFACES: 1 }), ...extra.defines },
+      defines: { PAINT: 1, ...(MODEL ? { MODEL: 1 } : { SURFACES: 1 }), ...(!PAINT && !MODEL && twinCity(extras.style) && { TERRACES: 1 }), ...extra.defines },
       vertexShader: buildingVertex, fragmentShader: buildingFragment,
       uniforms: { ...lit, ...extra.uniforms, ...(SURFACES ? surfaces.uniforms : plain), uPainted: { value: Boolean(PAINT) }, uShow: show },
       side: THREE.DoubleSide, transparent: show.value < 1, blending: show.value < 1 ? THREE.NormalBlending : THREE.NoBlending,
@@ -492,7 +503,7 @@ export async function buildCity(data: SceneData, look: Look, extras: Extras & { 
     const known = (id: string | 0) => k[id] ?? 0;
     const steps: (() => void)[] = [], step = (make: Standing["make"], defines: Defines, model?: number) => steps.push(() => put(make, defines, model));
     const own = { ...data, stadiums: [], buildings: b.map(([, ...rest]) => rest as SceneData["buildings"][number]) }, numbers = b.map(([n]) => n), heavy = new Set(x.map(([group]) => group)), sections = [...p.filter((r) => !heavy.has(r[8])), ...t];
-    if (b.length) step(() => buildingGeometry(own, ground, known, look, numbers, extras.stream, true), { SURFACES: 1 });
+    if (b.length) step(() => buildingGeometry(own, ground, known, look, numbers, extras.stream, true, twinCity(extras.style)), { SURFACES: 1 });
     for (const some of inTurn(sections)) {
       const { prepare, make } = partSteps(some, known, ground, look, true);
       steps.push(...prepare);
@@ -798,7 +809,7 @@ export async function buildCity(data: SceneData, look: Look, extras: Extras & { 
     /** The sun as it stands now, for its flare in the lens. */
     sun: () => ({ disc: light.uniforms.uDisc.value as THREE.Vector3, tint: light.uniforms.uGlare.value as THREE.Vector3, much: (1 - light.uniforms.uNight.value) * (1 - storm.value) }),
     /** What a new surface needs to share the city's light, shadows and weather. */
-    skin: { defines: extra.defines, uniforms: { uTime: time, ...extra.uniforms, ...sun } },
+    skin: { defines: { ...extra.defines, ...(twinCity(extras.style) && { LOCAL_PAVING: 1 }) }, uniforms: { uTime: time, ...extra.uniforms, ...sun } },
     terrain: data.hills?.level ? undefined : hills?.material,
     /** What a landmark's detailed version needs from the city. */
     closeUp: {

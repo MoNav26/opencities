@@ -1,5 +1,6 @@
 import { meaning } from "./gesture.ts";
 import { houseLayer } from "./houses.ts";
+import { twinCity } from "./styles.ts";
 import { sunFlare } from "./flare.ts";
 import { carVertex } from "./shaders.ts";
 import { vehicleFrame, type VehiclePose } from "./vehicle.ts";
@@ -859,6 +860,22 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     // The highlight fades to an outline, so the building's own colors show.
     glow.material.opacity = still ? 0 : 0.42 * Math.max(0, Math.min(1, 2.2 - (now - chosenAt) / 900));
     edge.material.opacity = still ? 0.6 : Math.max(0.3, Math.min(1, 3 - (now - chosenAt) / 1200));
+    if (twinCity(place.style)) {
+      const visible = !person && !vehicle?.frame && cam.distance < 330;
+      if (visible && !paving && !askedPaving) {
+        askedPaving = true;
+        void Promise.all([import("./explore/streets.ts"), roadFacts().catch(() => null)]).then(([{ streetsOf }, facts]) => {
+          if (gone()) return;
+          paving = streetsOf(city.scene, data.roads, data.green, city.ground, city.skin, false, data.hills?.pits);
+          if (facts) paving.lanes((i) => facts.road(i)?.lanes);
+          wake();
+        }, () => { askedPaving = false; });
+      }
+      if (paving) {
+        for (const material of paving.materials()) material.visible = visible;
+        if (visible) paving.follow(look.x, look.z, dryStreet);
+      }
+    }
     houses?.step(person?.at.x ?? look.x, person?.at.z ?? look.z, person || vehicle?.frame ? 0 : cam.distance);
     close?.step(renderer, camera);
     // Both eyes share one picture, which the cut between two maps can't follow yet, so a headset shows this map alone.
@@ -898,6 +915,8 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
   let opened = false, resting = false, askedForSurfaces = false;
   const wake = () => { if (!opened || resting || !visible || worn || gone() || frame) return; before = performance.now(); frame = requestAnimationFrame(draw); };
   const nudge = () => { limit(); if (still) wake(); };
+  let paving: ReturnType<typeof import("./explore/streets.ts").streetsOf> | undefined, askedPaving = false;
+  const dryStreet: Solid[] = [];
   const houses = !streaming && plan?.houses && data.joinedFrom !== undefined && !place.merry
     ? houseLayer(plan.houses, data.joinedFrom, {
         load: (key, signal) => large(`${within}/houses/${key}.json`, undefined, { signal }),
@@ -1219,6 +1238,7 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     edge.material.dispose();
     close?.dispose();
     houses?.dispose();
+    paving?.dispose();
     next?.dispose();
     flare.dispose();
     city.pictures.dispose(renderer);

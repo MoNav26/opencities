@@ -15,6 +15,24 @@ const REACH = 280, AGAIN = 70, STEP = 3;
 /** Real streets around a person: asphalt, sidewalks, lines and crossings. The map alone has only a picture of the ground. The widths come from the map, and the markings are typical. */
 export function streetsOf(scene: THREE.Scene, roads: Road[], green: number[][], ground: Ground, skin: Skin, country = false, pits: Pit[] = []) {
   const cut = inPit(pits), mirror = mirrorOf();
+  // A single mipmapped channel of aggregate, shared by every street layer.
+  // Independent of the road count and repeatable on return visits.
+  let chips: THREE.DataTexture | undefined;
+  if (skin.defines.LOCAL_PAVING) {
+    const pixels = new Uint8Array(256 * 256);
+    let seed = 72631;
+    for (let i = 0; i < pixels.length; i++) {
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+      pixels[i] = seed >>> 24;
+    }
+    chips = new THREE.DataTexture(pixels, 256, 256, THREE.RedFormat);
+    chips.wrapS = chips.wrapT = THREE.RepeatWrapping;
+    chips.generateMipmaps = true;
+    chips.minFilter = THREE.LinearMipmapLinearFilter;
+    chips.magFilter = THREE.LinearFilter;
+    chips.anisotropy = 4;
+    chips.needsUpdate = true;
+  }
   // Where three or more arms meet is a crossing. A street that only changes its name isn't.
   const arms = new Map<string, { n: number; half: number }>(), key = (x: number, y: number) => `${x},${y}`;
   for (const l of roads) for (let i = 1; i < l.length; i += 2) { const w=l[0]
@@ -26,11 +44,14 @@ export function streetsOf(scene: THREE.Scene, roads: Road[], green: number[][], 
   const inPark = (p: THREE.Vector2) => parks.some(({ ring, box }) => { if (!box.containsPoint(p)) return false; let is = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const a = ring[i], b = ring[j]; if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) is = !is; } return is; });
   const mesh = (order: number, walk: number) => {
     const m = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({ defines: { ...skin.defines }, vertexShader: streetVertex, fragmentShader: streetFragment, uniforms: { ...skin.uniforms, ...mirror.uniforms, uWalk: { value: walk } }, side: THREE.DoubleSide, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: walk===1?0:-2, polygonOffsetUnits: -8 }));
+    if (chips) m.material.uniforms.uAggregate = { value: chips };
     m.renderOrder = order; m.frustumCulled = false;
     scene.add(m);
     return m;
   };
   const sides = mesh(5.1, 1), asphalt = mesh(5.2, 0);
+  const counts = new Map<Road, number>();
+  if (chips) asphalt.material.defines.LOCAL_LANES = 1;
   const layers = [sides, asphalt];
   let paths: Paths | undefined;
   let cx = Infinity, cz = Infinity, mirrored: Solid[] | undefined;
@@ -52,6 +73,7 @@ export function streetsOf(scene: THREE.Scene, roads: Road[], green: number[][], 
     }
   };
   const build = () => {
+    const laneCounts: number[] = [];
     const sets = layers.map(() => ({ position: [] as number[], road: [] as number[], lie: [] as number[], way: [] as number[], index: [] as number[] }));
     const bevel=0;
     // A T can end on a long edge without a shared node. Work only in the walking neighborhood.
@@ -256,7 +278,13 @@ export function streetsOf(scene: THREE.Scene, roads: Road[], green: number[][], 
             before = start;lastAt=at;
           }
         };
-        strip(sets[layer], w / 2);
+        if (layer === 1 && chips) {
+          // Junction triangles precede the road strips and have no lane paint.
+          while (laneCounts.length < sets[1].position.length / 3) laneCounts.push(0);
+          strip(sets[1], w / 2);
+          const n = counts.get(id) ?? 0;
+          while (laneCounts.length < sets[1].position.length / 3) laneCounts.push(n);
+        } else strip(sets[layer], w / 2);
         if (layer === 1 && !country && !inPark(line[line.length >> 1])) strip(sets[0], w / 2 + (w >= 9 ? 7 : 4));
       }
     };
@@ -317,6 +345,11 @@ export function streetsOf(scene: THREE.Scene, roads: Road[], green: number[][], 
         .setAttribute("aRoad",new THREE.BufferAttribute(valuesOf,stride-1))
         .setAttribute("aLie", new THREE.Float32BufferAttribute(sets[i].lie, 3))
         .setAttribute("aWay", new THREE.Float32BufferAttribute(sets[i].way, 3)).setIndex(sets[i].index);
+      if (chips && m === asphalt) {
+        const lanes = new Uint8Array(n);
+        lanes.set(laneCounts);
+        m.geometry.setAttribute("aLanes", new THREE.BufferAttribute(lanes, 1));
+      }
     });
   };
   return {
@@ -356,6 +389,13 @@ export function streetsOf(scene: THREE.Scene, roads: Road[], green: number[][], 
       return top;
     },
     materials: () => layers.map((m) => m.material),
+    lanes(read: (i: number) => number | undefined) {
+      roads.forEach((road, i) => {
+        const n = read(i);
+        if (n && Number.isInteger(n) && n <= 8) counts.set(road, n);
+      });
+      cx = Infinity;
+    },
     paths(data: Paths) {
       if (!paths) layers.push(mesh(5.15, 2), mesh(5.25, 3), mesh(5.3, 4));
       paths = data;
@@ -366,6 +406,6 @@ export function streetsOf(scene: THREE.Scene, roads: Road[], green: number[][], 
       if (moved) { cx = x; cz = z; build(); indexSides(); }
       if (moved || solids !== mirrored) { mirrored = solids; mirror.draw(solids, cx, cz); }
     },
-    dispose() { cells.clear(); mirror.dispose(); for (const m of layers) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); } },
+    dispose() { cells.clear(); chips?.dispose(); mirror.dispose(); for (const m of layers) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); } },
   };
 }

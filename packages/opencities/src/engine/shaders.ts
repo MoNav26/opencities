@@ -281,6 +281,14 @@ export const buildingFragment = /* glsl */ `
       }
       // Weathering, which fades before it could shimmer.
       float close = 1.0 - smoothstep(500.0, 1800.0, vDist);
+      #ifdef TERRACES
+      if (tall < 14.0 && kind < 2.5 && n.y > .98) {
+        vec2 slab = mat2(.8,.6,-.6,.8) * vPos.xz / 2.6;
+        vec2 aa = fwidth(slab);
+        float joints = max(band(slab.x, .0,.018,aa.x),band(slab.y,.0,.018,aa.y));
+        paint *= vec3(1.02,.996,.95) * (.95 + .08 * pick - .23 * joints * close);
+      }
+      #endif
       paint *= 1.0 + close * (facade > 2.5 && facade < 3.5 ? 0.0 : 0.045) * sin(vPos.x * 0.31 + 2.0 * sin(vPos.z * 0.17 + seed)) * sin(vPos.z * 0.27 + seed);
       #ifndef MODEL
       // A pitched roof is laid in rows of tiles up its slope, or in long sheets when it is pale metal, with a ridge along the top and a gutter at its foot. Each fades before it could shimmer.
@@ -325,6 +333,9 @@ export const buildingFragment = /* glsl */ `
     } else {
       // Taller buildings have a higher ground floor. The rest divides into whole floors under the parapet.
       float base = tall > 12.0 ? 4.6 : 0.0, top = tall > 7.0 ? 1.2 : 0.3;
+      #ifdef TERRACES
+      if (tall < 14.0 && kind < 2.5) top = .74;
+      #endif
       float span = max(2.6, tall - base - top), floors = max(1.0, floor(span / 3.5 + 0.5));
       vec2 at = vec2(vWall.x, (vWall.y - base) / span * floors);
       vec2 px = fwidth(at);
@@ -340,6 +351,17 @@ export const buildingFragment = /* glsl */ `
       }
       // How much of each window is left for the style to draw. Separate windows already have their own frame, sill and depth.
       float plainWindow = 1.0;
+      #ifdef TERRACES
+      if (tall < 14.0 && kind < 2.5) {
+        float fade = 1.0 - smoothstep(100.0, 300.0, vDist);
+        float strip = band(at.x,.04,.17,px.x) * body;
+        float cap = smoothstep(tall-.23,tall-.12,vWall.y);
+        float baseStone = 1.0-smoothstep(.36,.46,vWall.y);
+        vec3 stone = mix(vec3(.46,.37,.30),vec3(.65,.61,.53),pick);
+        paint = mix(paint,stone,fade*max(baseStone,strip*.84));
+        paint *= 1.0 + fade*(.11*cap + body*(.13*band(at.y,.90,.99,px.y) - .34*band(at.y,.8,.9,px.y)));
+      }
+      #endif
       #if defined(SURFACES) || defined(TILED)
       bool separate = kind < 2.5 && facade < 0.5 && tall < 40.0;
       float local = 1.0 - smoothstep(24.0, 40.0, tall);
@@ -1322,9 +1344,16 @@ const wet = /* glsl */ `
 `;
 
 export const streetVertex = /* glsl */ `
+  #ifdef LOCAL_LANES
+  attribute float aLanes;
+  varying float vLanes;
+  #endif
   attribute float aAlong; attribute vec3 aRoad; attribute vec3 aLie; attribute vec3 aWay;
   varying vec4 vRoad; varying vec3 vPos; varying float vDist; varying vec3 vLie; varying vec3 vWay;
   void main() {
+    #ifdef LOCAL_LANES
+    vLanes = aLanes;
+    #endif
     vRoad = vec4(aRoad.x/512.0, aRoad.z/128.0, aRoad.y/512.0, aAlong); vLie = aLie; vWay = aWay; vPos = (modelMatrix * vec4(position, 1.0)).xyz;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vDist = -mv.z;
@@ -1332,11 +1361,17 @@ export const streetVertex = /* glsl */ `
   }
 `;
 export const streetFragment = /* glsl */ `
+  #ifdef LOCAL_LANES
+  varying float vLanes;
+  #endif
   ${pitMask}
   ${fog}
   ${photo}
   ${sunlight}
   uniform float uWalk; uniform float uStorm;
+  #ifdef LOCAL_PAVING
+  uniform sampler2D uAggregate;
+  #endif
   varying vec4 vRoad; varying vec3 vPos; varying float vDist;
   float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
   float soft(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + 1.0), f.x), f.y); }
@@ -1407,6 +1442,29 @@ export const streetFragment = /* glsl */ `
       float slot = within(fract(along*11.0),0.1,0.69);
       c *= 1.0-drain*(.16+.45*slot)*step(6.0,free);
       float worn = 0.72 + 0.28 * soft(vPos.xz * 3.0), line = 0.0;
+      #ifdef LOCAL_PAVING
+      // World coordinates keep the stone continuous across joins. A second,
+      // rotated scale breaks up repetition and mipmaps remove distant sparkle.
+      float chips = texture2D(uAggregate,vPos.xz/5.12).r-.5;
+      float mottling = texture2D(uAggregate,mat2(.8,.6,-.6,.8)*vPos.xz/86.0).r-.5;
+      float clear = smoothstep(.4,3.5,free);
+      float rubber = (1.0-smoothstep(.13,.47,track))*clear;
+      float dust = (1.0-smoothstep(.04,.64,gutter))*clear;
+      c = mix(vec3(.265,.271,.278),vec3(.47,.435,.38),dust*.62);
+      c *= 1.0 + .43*chips + .15*mottling + .12*(soft(vPos.xz*.11)-.5) - .115*rubber;
+      worn = clamp(.82+.36*chips+.2*mottling,.42,.98);
+      #ifdef LOCAL_LANES
+      if (vLanes >= 1.5 && half_ >= 3.0) {
+        float width = 2.0 * half_ / vLanes;
+        float stripe = abs(fract((across + half_) / width + .5) - .5) * width;
+        float aa = max(.01, .55 * fwidth(across));
+        float dash = 1.0 - smoothstep(.16-.04,.16+.04,abs(fract(along / 9.0)-.5));
+        line = (1.0-smoothstep(.075-aa,.075+aa,stripe)) * step(.6,gutter) * dash * smoothstep(2.,6.,free);
+        if (half_ >= 4.5) line = max(line,within(gutter,.22,.36)*clear);
+      }
+      #endif
+      #endif
+      #ifndef LOCAL_PAVING
       // Dashes between lanes, which stop before a crossing.
       if (half_ >= 4.0) line = max(line, within(off, -1.0, 0.07) * within(fract(along / 9.0), 0.0, 0.34) * step(7.0, free));
       if (half_ >= 6.4) line = max(line, within(abs(off - half_ * 0.5), -1.0, 0.07) * within(fract(along / 9.0), 0.0, 0.34) * step(7.0, free));
@@ -1414,6 +1472,7 @@ export const streetFragment = /* glsl */ `
         line = max(line, within(free, 1.0, 4.0) * (1.0-smoothstep(.25-stripeAA,.25+stripeAA,abs(fract(across / 1.3)-.5))) * step(off, half_ - 0.5));
         line = max(line, within(free, 5.2, 5.6) * step(off, half_ - 0.4));
       }
+      #endif
       c = mix(c, vec3(0.80, 0.80, 0.77), line * worn);
     }
     c = mix(c, vec3(0.90, 0.92, 0.95), uSnow * (uWalk > 0.5 ? 0.85 : 0.55));
