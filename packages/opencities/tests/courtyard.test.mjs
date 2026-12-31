@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { porchUniforms, porchShadows } from "../src/engine/porch-shadows.ts";
+import { Vector3, BoxGeometry, InstancedMesh, MeshBasicMaterial } from "three";
 import { Scene } from "three";
 import { size, spread } from "../src/engine/courtyard.mjs";
 import { facadeSeed, verandas } from "../src/engine/verandas.ts";
@@ -142,6 +144,47 @@ test("nearby houses stay within screened depth and narrow fronts omit rooftop ta
     layer.dispose();
     assert.equal(scene.children.length,0);
   }
+});
+
+test("street shadows reuse the depth pass and restore the renderer after an error", () => {
+  const u={...porchUniforms(),uNight:{value:0},uSun:{value:new Vector3(-1,2,.2).normalize()}};
+  const mesh=new InstancedMesh(new BoxGeometry(),new MeshBasicMaterial(),1);
+  const original={}, layer=porchShadows([mesh],u);
+  let target=original, count=0;
+  const renderer={xr:{isPresenting:false},capabilities:{maxTextureSize:4096},domElement:{width:1280},
+    getRenderTarget:()=>target,setRenderTarget:t=>target=t,clear(){},render(){count++;}};
+  layer.draw(renderer,10,3,20);
+  layer.draw(renderer,10,3,20);
+  assert.equal(count,1);
+  assert.equal(target,original);
+  assert.equal(u.uPorchDepth.value.image.width,1536);
+  u.uSun.value.set(.1,.85,.4).normalize();
+  layer.draw(renderer,10,3,20);
+  assert.equal(count,2);
+  layer.invalidate();
+  renderer.render=()=>{throw Error("test render failure")};
+  assert.throws(()=>layer.draw(renderer,11,3,20),/test render failure/);
+  assert.equal(target,original);
+  mesh.visible=false;
+  layer.draw(renderer,11,3,20);
+  assert.equal(u.uPorchShade.value,0);
+  layer.dispose();
+  assert.equal(u.uPorchDepth.value,null);
+  mesh.dispose();mesh.material.dispose();mesh.geometry.dispose();
+});
+
+test("new frontage batches include adjacent cells on both sides of zero", () => {
+  const scene=new Scene();
+  const row=x=>[x,0,0,1,5,7,x,14,x-5,0,x+5,0,x+5,-10,x-5,-10,4.4];
+  const layer=verandas([],scene,()=>0,{},[-12,10,84,320].map(row));
+  layer.follow(0,0,true);
+  assert.equal(scene.children[1].count,18);
+  assert.ok(scene.children[4].count>0);
+  layer.follow(82,0,true);
+  assert.equal(scene.children[1].count,18);
+  layer.follow(325,0,true);
+  assert.equal(scene.children[1].count,9);
+  layer.dispose();
 });
 
 test("mapped street pieces follow the camera and leave the scene on disposal", () => {

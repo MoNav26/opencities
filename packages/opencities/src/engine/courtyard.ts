@@ -1,3 +1,4 @@
+import { porchUniforms } from "./porch-shadows.ts";
 import * as THREE from "three";
 import { accelerator, size, spread } from "./courtyard.mjs";
 import type { Rows } from "./squares.ts";
@@ -49,7 +50,7 @@ export function courtyard() {
     },120);
   }
   let request = 0;
-  return {step, uniforms:{uCourtyard:{value:map},uCorner:{value:origin}},
+  return {step, uniforms:{...porchUniforms(),uCourtyard:{value:map},uCorner:{value:origin}},
     async accelerate(enable:boolean) {
       const id=++request;
       gpu?.dispose();gpu=null;

@@ -64,6 +64,7 @@ export function streetscape(yards: number[][], items: StreetItem[], scene: THREE
       mesh.instanceMatrix.needsUpdate=true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate=true;
     },
+    shade(renderer:THREE.WebGLRenderer){homes?.shade(renderer);},
     dispose() { homes?.dispose(); scene.remove(mesh); mesh.dispose(); mesh.geometry.dispose(); material.dispose(); }
   };
 }

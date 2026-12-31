@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { porchLighting, porchShadows } from "./porch-shadows.ts";
+import { foliage } from "./courtyard-plants.ts";
 import type { Ground } from "./hills.ts";
 
 // Local viewing study. These are interpretations of anonymous footprints,
@@ -44,6 +46,7 @@ function finishes(uniforms: THREE.ShaderMaterial["uniforms"]) {
     fragmentShader: /* glsl */ `
       uniform vec3 uGround, uSun;
       uniform float uNight;
+      ${porchLighting}
       varying vec3 tint, surface, world, face, local, unit;
       float hash(vec2 p) {
         vec3 q = fract(p.xyx * vec3(.1031,.103,.0973));
@@ -78,9 +81,14 @@ function finishes(uniforms: THREE.ShaderMaterial["uniforms"]) {
           float sky = smoothstep(-.08,.25,ray.y+.08*grain(ray.xz*12.));
           float curtain = smoothstep(.21,.32,abs(unit.x)+.05*unit.y);
           float fold = .5+.5*sin(p.x*43.+sin(p.x*15.));
-          color *= .46+.56*sky;
+          color *= .42+.64*sky;
           color += (.032+.21*sky)*vec3(.72,.84,1.)*grain(ray.xz*4.+ray.y*3.);
           color += vec3(.24,.20,.16)*curtain*(.28+.41*fold*crisp);
+          // Uneven horizon, highlights on folds and darker window reveals.
+          float treeLine=.065+.15*grain(vec2(24.*(ray.x+ray.z),.7))+.035*grain(ray.xz*83.);
+          float reflection=smoothstep(treeLine-.015,treeLine+.025,ray.y);
+          color=mix(color,vec3(.46,.59,.68),.27*reflection);
+          color*=.76+.24*reflection;
           color *= .62+.38*smoothstep(0.,.13,.5-abs(unit.x));
           color *= 1.-.36*smoothstep(.23,.5,unit.y);
           color += uNight*vec3(.32,.19,.065)*(.35+curtain);
@@ -106,13 +114,24 @@ function finishes(uniforms: THREE.ShaderMaterial["uniforms"]) {
           float phase = grain(p*vec2(.82,5.)+world.zz)*5.;
           color *= 1.+.19*sin(phase+p.y*148.)*crisp+.39*(grain(p*vec2(1.5,38.))-.5);
         } else if (kind < 4.5) {
+          float edge=max(abs(unit.x),abs(unit.y));
+          color*=.91+.18*grain(p*3.)+.13*speck;
+          color+=.068*smoothstep(.45,.5,edge)*crisp;
           color += .11*pow(max(0.,dot(normalize(cameraPosition-world),reflect(-uSun,n))),18.);
         } else if (kind > 6.5) {
-          color *= .93+.35*local.y+.28*grain(p*13.);
+          color *= .80+.52*unit.y+.27*grain(p*13.)+.16*speck;
         }
         // Recess depth and contact at the base are local to each part.
-        float occlusion = mix(.62,1.,smoothstep(-.12,.82,world.y-surface.z));
+        float occlusion = mix(.48,1.,smoothstep(-.12,1.15,world.y-surface.z));
+        if(kind<3.5 && abs(n.y)<.7){
+          float patina=grain(world.xz*3.1+vec2(world.y*.5,0.));
+          float splash=1.-smoothstep(.06,.49+.27*patina,world.y-surface.z);
+          color*=1.-vec3(.22,.27,.32)*splash*(.65+.6*patina);
+          color*=.95+.12*grain(p*vec2(1.9,.75)+world.xz*.07);
+        }
         vec3 c = color * uGround * (.68+.16*n.y+.42*lit) * surface.y * occlusion;
+        float shadow=porchShadow(world+n*.03);
+        c *= 1.-vec3(.43,.39,.32)*shadow;
         if (abs(kind-6.)<.1) c += uNight*vec3(.99,.76,.38);
         gl_FragColor = vec4(c,1.);
       }`
@@ -135,11 +154,13 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
     scene.add(mesh);
     return { mesh, finish, capacity };
   };
-  const boxes = batch(new THREE.BoxGeometry(),7680);
+  const boxes = batch(new THREE.BoxGeometry(),10080);
   const rounds = batch(new THREE.CylinderGeometry(.5,.5,1,24),320);
   const leaves = batch(new THREE.SphereGeometry(.5,6,4),3456);
   const arches = batch(archHead(),144);
-  const batches = [boxes,rounds,leaves,arches];
+  const crowns = batch(foliage(),816);
+  const batches = [boxes,rounds,leaves,arches,crowns];
+  const shadows=porchShadows(batches.map(b=>b.mesh),uniforms);
   const frame = new THREE.Object3D(), tint = new THREE.Color();
 
   function house(row:number[]) {
@@ -192,6 +213,8 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
     const lip = slab+.16;
     const roofLine = Math.max(roof+.44,lip+2.25);
     const dark = 0x182128;
+    const green=[0x47672a,0x617739,0x324f2d,0x627337][(seed>>>8)%4];
+    const blossom=[0xad2156,0xe15b3a,0xf4d9af,0xbf2865][(seed>>>12)%4];
     // On a narrow setback use a shallow entrance and reveal rather than
     // squeezing a drive or a rooftop tank into an unchecked area.
     function infill() {
@@ -281,6 +304,12 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
       for(let i=1;i<panes;i++)part(u+w*(i/panes-.5),z+.1,y,.046,.076,t,iron,Iron);
       part(u,z+.1,y+t*.24,w,.055,.042,iron,Iron);
       part(u,z+.12,y-t/2,w+.12,.28,.082,basalt,Slab);
+      // Projecting drip edge over the glass, independent of the parapet.
+      const awning=compact?.25:form===3?.6:.38;
+      part(u,z+awning/2,y+t/2+.05,w+.16,awning,.105,form===3?rock:plaster,Render);
+      if(!compact && w>2.3 && t>1.55 && y>slab && (seed>>>4)%3===0){
+        for(let j=0;j<4;j++)part(u,z+.18,y+t/2-.08-j*.105,w,.13,.052,wood,Wood,.82);
+      }
     }
     function arcadeRow(u:number,z:number,w:number,count:number) {
       const step = (w-.28)/count, crown = Math.min(.91,step*.42);
@@ -368,6 +397,16 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
     // Front boundary, pedestrian gate and a sheltered entrance.
     const width=2*h-5.91, center=1.29, front=edge+1.39+.15*((seed>>>18)%4), door=h-.97;
     const gate = (seed>>>11)%4;
+    // Keep the eaves open above the drive. Put the stair screen or
+    // louvred sunshade over one end of the residential wing instead.
+    if(!arcade && !screen && (seed>>>17)%3!==0) {
+      const length=Math.min(3.2,span*.59);
+      const at=bay+((seed>>>27)%2?1:-1)*(span-length)*.46;
+      const y=roofLine+.49;
+      for(const sign of [-1,1])part(at+sign*(length/2-.084),shade-.21,y,.16,.29,.88,rock,finish);
+      for(let j=0;j<5;j++)part(at,shade-.24,y-.26+j*.142,length-.21,.14,.081,pergola?wood:metal,pergola?Wood:Iron);
+      part(at,shade-.24,y+.45,length+.15,.43,.115,plaster);
+    }
     const patterned = screen || pergola;
     part(center,5.4,(front+low)/2,width,.24,front-low,patterned?rock:plaster,patterned?finish:Render);
     if(arcade || form===5) {
@@ -382,6 +421,22 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
       for(let i=0;i<3;i++)part(center,5.62,front-.29+i*.078,width,.044,.027,metal,Iron);
     }
     part(center,5.4,front+.047,width+.14,.34,.105,ivory);
+    if(width>3 && !patterned && !arcade && (seed>>>10)%3===1){
+      const strip=Math.min(width*.32,1.55);
+      const u=center-(width-strip)/2;
+      part(u,5.62,(edge+front)/2,strip,.13,front-edge,wood,Wood);
+      for(let j=0;j<10;j++)part(u+strip*((j+.5)/10-.5),5.71,(edge+front)/2,.029,.048,front-edge,metal,Iron);
+    }
+    // A perforated privacy course or a short iron grille on the coping.
+    const fence=(seed>>>2)%4;
+    if(fence===1 || screen){
+      part(center,5.41,front+.277,width,.165,.36,screen?clay:rock,Screen);
+      part(center,5.41,front+.477,width+.04,.22,.069,basalt,Stone);
+    } else if(fence===2){
+      part(center,5.41,front+.43,width,.065,.052,metal,Iron);
+      const bars=Math.floor(width/.19);
+      for(let j=0;j<bars;j++)part(center+width*((j+.5)/bars-.5),5.41,front+.265,.025,.027,.34,metal,Iron);
+    }
     part(center,5.53,(low+edge+.31)/2,width,.065,edge+.31-low,basalt,Stone);
     const gateBase=Math.max(streetLevel(door-.55),streetLevel(door+.55),streetLevel(door))+.047;
     const gateRise=2.02;
@@ -394,6 +449,8 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
       part(u,5.43,high+.05,.42,.485,.11,basalt,Stone);
       part(u,5.655,high-.47,.14,.08,.35,iron,Iron);
       part(u,5.704,high-.47,.102,.025,.205,0xffdfa3,Light);
+      for(const k of [-1,1])part(u,5.689,high-.47+k*.117,.18,.119,.033,metal,Iron);
+      part(u,5.43,high+.124,.343,.41,.045,plaster);
     }
     part(door,5.365,gateBase+gateRise/2,1.14,.13,gateRise,iron,Iron);
     if(gate===1 || gate===3) {
@@ -427,7 +484,16 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
         }
         for(const y of [.11,1.59,1.98])part(x,5.48,motorBase+y,1.68,.094,.077,iron,Iron);
         for(let i=0;i<13;i++)part(x-.78+i*.13,5.44,motorBase+1.78,.036,.052,.41,metal,Iron);
+        if(gate===0 || gate===3) {
+          // Narrow bronze surrounds for the inset gate panels.
+          for(const sign of [-1,1]){
+            part(x+sign*.64,5.495,motorBase+.85,.025,.04,1.19,0x95774f,Iron);
+            part(x,5.495,motorBase+.85+sign*.586,1.30,.04,.025,0x95774f,Iron);
+          }
+        }
         if(gate===3)for(const y of [.37,1.31])part(x,5.5,motorBase+y,1.65,.06,.058,0x877451,Iron);
+        for(const y of [.16,1.5])part(x+s*.745,5.526,motorBase+y,.098,.058,.17,basalt,Iron);
+        if(gate===1)for(const k of [-1,1])part(x+k*.71,5.5,motorBase+.84,.058,.07,1.43,iron,Iron);
         part(pier+s*.115,5.56,motorBase+1.04,.04,.105,.52,0xb09462,Iron);
       }
     } else {
@@ -445,12 +511,20 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
     part(pipe,3.97,(slab+low)/2,.082,.082,slab-low,0x878780,Iron);
     for(const y of [.52,2.35])part(pipe,3.97,y,.1,.114,.067,iron,Iron);
     function shrub(u:number,z:number,y:number,size:number,j:number) {
-      const flower = (seed>>>16)%3;
-      for(let i=0;i<12;i++){
-        const phase = i*2.4+j*1.7+seed%19, t = size*(.36+.57*Math.sin(phase+seed)**2);
-        const x=u+.14*Math.cos(phase), v=z+.08*Math.sin(phase);
-        part(x,v,y+t*.34,.149,.089,t,[0x40572a,0x738341,0x53652b][(i+j)%3],Leaf,1,leaves,.19+i*.073,phase);
-        if(i%3===0 && flower!==0)part(x,v+.04,y+t*.71,.079,.068,.083,flower===1?0xb32a57:0xe98141,Leaf,1,leaves);
+      const flower=(seed>>>16)%3;
+      const scale=.61+.22*Math.sin(j*2.67+seed);
+      const height=.25+size*scale;
+      part(u,z,y+height*.45,.70,.39,height,green,Leaf,1,crowns,0,j*.13);
+      // Stems meet the soil even on the tallest flowers.
+      for(const s of [-1,1])part(u+s*.07,z,y+height*.33,.016,.021,height*.73,0x3f5423,Leaf,1,boxes,-s*.24*side);
+      for(let i=0;i<5;i++){
+        const phase=i*2.4+j*1.7+seed%19;
+        const x=u+.124*Math.cos(phase), v=z+.052*Math.sin(phase);
+        const t=y+height*(.41+.24*Math.sin(phase+seed)**2);
+        for(let k=0;k<3;k++){
+          const petal=phase+k*2.094;
+          part(x+.023*Math.cos(petal),v+.019*Math.sin(petal),t,.061,.046,.068,flower===0?0x839042:blossom,Leaf,.87+k*.112,leaves,.56,petal);
+        }
       }
     }
     const planter=width*(gate===2?.52:.67);
@@ -475,6 +549,35 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
       part(pier+.72,4.12,lip+.25,1.74,.37,.48,clay);
       for(let j=0;j<3;j++)shrub(pier+.15+.57*j,4.14,lip+.49,.88,j);
     }
+    // Garden trees and climbers occupy the space behind the compound wall.
+    // Keep the entrance, porch opening and sidewalk free of trunks.
+    const garden=(seed>>>6)%5;
+    if(garden<3 && width>2.3){
+      const trunk=center+(garden===1?.18:-.23)*width, z=3.87;
+      const base=streetLevel(trunk,z)-.15;
+      const tall=2.28+(seed%17)*.091;
+      part(trunk,z,base+tall*.5,.135,.14,tall,0x624b33,Wood);
+      for(let j=0;j<3;j++){
+        const bend=(j-1)*.59;
+        part(trunk+bend*.35,z,base+tall-.4,.07,.087,1.08,0x695136,Wood,1,boxes,-bend*side);
+      }
+      for(let j=0;j<9;j++){
+        const theta=j*2.4;
+        const u=trunk+.58*Math.cos(theta);
+        const v=z+.48*Math.sin(theta);
+        const y=base+tall-.38+.69*(j%3);
+        part(u,v,y,1.38,1.18,1.42,[green,0x506b2c,0x729441][j%3],Leaf,1,crowns,.18,theta);
+      }
+    }
+    if(garden===3 || (seed>>>13)%4===0){
+      const offset=center-width*.28;
+      for(let i=0;i<7;i++){
+        const x=offset+width*.1*i;
+        const y=front+.19+.19*Math.sin(seed+i*1.48);
+        part(x,5.23,y,.82,.62,.88,green,Leaf,1,crowns,.16,i);
+        part(x,5.46,y+.13,.52,.31,.44,blossom,Leaf,1,crowns,.24,i*.19);
+      }
+    }
     // Moulded tank on the deck, with sealed lid, ring ribs and supply pipe.
     const tank=seed%3===0?0x343f46:0x495661;
     part(0,-1.3,roof+.73,1.27,1.27,1.46,tank,Iron,1,rounds);
@@ -484,6 +587,15 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
     part(.61,-1.3,roof+1.52,.27,.06,.064,0x939891,Iron);
   }
 
+  // Bucket the immutable extension once so moving a block never sorts a city.
+  const buckets=new Map<string,number[][]>();
+  const cell=(n:number)=>Math.floor(n/80);
+  for(const row of neighbors){
+    const key=cell(row[0])+","+cell(-row[1]);
+    const group=buckets.get(key);
+    if(group)group.push(row);
+    else buckets.set(key,[row]);
+  }
   let lastX=Infinity,lastZ=Infinity;
   return {
     follow(x:number,z:number,display:boolean,paving?:Pavement) {
@@ -491,10 +603,14 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
       if(!display || (pavement===paving && Math.hypot(x-lastX,z-lastZ)<12)) return;
       pavement=paving;
       lastX=x;lastZ=z;
+      shadows.invalidate();
       for(const {mesh} of batches) mesh.count=0;
       const distance = ([a,b]:number[]) => Math.hypot(x-a,z+b);
       const closest = rows.filter(r=>distance(r)<88);
-      for(const r of neighbors)if(Math.abs(x-r[0])<76 && Math.abs(z+r[1])<76 && distance(r)<76)closest.push(r);
+      for(let i=cell(x)-1;i<=cell(x)+1;i++)for(let j=cell(z)-1;j<=cell(z)+1;j++){
+        const group=buckets.get(i+","+j);
+        if(group)for(const row of group)if(distance(row)<76)closest.push(row);
+      }
       closest.sort((a,b)=>distance(a)-distance(b));
       for(const row of closest.slice(0,24)) house(row);
       for(const {mesh,finish} of batches) {
@@ -503,7 +619,11 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
         finish.needsUpdate=true;
       }
     },
+    shade(renderer:THREE.WebGLRenderer){
+      if(Number.isFinite(lastX))shadows.draw(renderer,lastX,ground(lastX,lastZ)+3,lastZ);
+    },
     dispose(){
+      shadows.dispose();
       for(const {mesh} of batches) { scene.remove(mesh); mesh.dispose(); mesh.geometry.dispose(); }
       shader.dispose();
     }

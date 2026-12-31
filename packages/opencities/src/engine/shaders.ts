@@ -1,3 +1,4 @@
+import { porchLighting } from "./porch-shadows.ts";
 import { mirror } from "./mirror.ts";
 import { PHOTO_ATLAS_GRID, PHOTO_PAD, PHOTO_SIZE } from "./scenery-format.mjs";
 import { dome, horizon } from "./sky.ts";
@@ -83,6 +84,7 @@ const photo = /* glsl */ `
 /** Light from the sky on something that faces n: warm from the side of the sun, blue from the other. An overcast sky lights every side alike. Comes after `fog`. */
 const yardLight = /* glsl */ `
   #ifdef COURTYARD
+  ${porchLighting}
   uniform sampler2D uCourtyard;
   uniform vec2 uCorner;
   vec2 surrounding(vec2 p) {
@@ -577,9 +579,11 @@ export const buildingFragment = /* glsl */ `
           vec2 course = vWall.xy/vec2(.235,.085);
           course.x += .5*mod(floor(course.y),2.);
           vec2 joint = abs(fract(course)-.5);
-          float mortar = smoothstep(.42,.5,max(joint.x,joint.y))*(1.-smoothstep(18.,42.,vDist));
+          float groutWidth=clamp(max(px.x,px.y)*6.,.01,.15);
+          float mortar=smoothstep(.45-groutWidth,.52,max(joint.x,joint.y))*(1.-smoothstep(10.,32.,vDist));
           vec3 brick = mix(vec3(.49,.245,.16),vec3(.7,.55,.41),mortar);
-          paint = mix(paint,brick,.82*wallMask*(1.-trimLine));
+          brick*=.83+.29*hash(vec3(floor(course),seed));
+          paint = mix(paint,brick,.9*wallMask*(1.-trimLine));
         } else if(variant < .68) {
           pane *= 1.-wallMask*(1.-band(at.y,.32,.79,px.y));
           paint = mix(paint,vec3(.84,.81,.735),wallMask*.73);
@@ -630,6 +634,7 @@ export const buildingFragment = /* glsl */ `
       vec2 yard = surrounding(vPos.xz + n.xz*3.);
       float low = exp(-max(over,0.)*.115)*(1.-smoothstep(180.,320.,vDist));
       lit *= 1.-low*dot(yard,vec2(.46,.30));
+      lit *= 1.-.35*porchShadow(vPos);
       lit += low * paint * uBeam * (vec3(.16,.115,.077)*yard.r + vec3(.07,.17,.043)*yard.g)
         * (1.-pane)*(1.-uNight)*(1.-uStorm);
     }
@@ -962,6 +967,7 @@ export const terrainFragment = /* glsl */ `
         c*=1.+light*(.12*sand+.19*(fleck(floor(block)*2.)-.5)-.29*joint-.035)*(1.-uSnow);
       }
       c *= 1.-nearGround*dry*dot(cover,vec2(.59,.42));
+      if(vDist<105.) c *= 1.-vec3(.37,.34,.28)*porchShadow(vPos);
       if (dry < 1.) {
         vec3 ray = normalize(vPos-cameraPosition);
         float wave = fleck(p*vec2(.64,3.)+uClock*.31)-.5;
@@ -1588,9 +1594,15 @@ export const streetFragment = /* glsl */ `
         vec3 sand=mix(vec3(.62,.575,.51),vec3(.74,.688,.605),hash(floor(paving)));
         if(edge<.61) sand*=vec3(.81,.665,.56);
         float patches=soft(vPos.xz*.67);
-        c=mix(c,sand*(.91+.16*patches+.24*coarse-.27*line*crisp+.13*grain),close);
+        float stain=soft(vPos.xz*.29+.18*patches);
+        float aged=smoothstep(.53,.74,stain+.16*patches);
+        float chip=smoothstep(.2,.38,coarse)*line;
+        sand*=mix(vec3(1.),vec3(.75,.76,.72),aged);
+        c=mix(c,sand*(.91+.16*patches+.24*coarse-(.36*line+.29*chip)*crisp+.13*grain),close);
       } else {
-        c*=.86+.24*coarse+.1*soft(vPos.xz*3.);
+        float joint=1.-smoothstep(.004,.021,abs(fract(along/.92)-.5));
+        float contact=1.-smoothstep(.0,.055,abs(edge-.34));
+        c*=(.85+.26*coarse+.13*soft(vPos.xz*3.))*(1.-(.32*joint+.25*contact)*close);
       }
       #endif
       if(edge<0.36){
@@ -1629,7 +1641,22 @@ export const streetFragment = /* glsl */ `
       float grate=drain*clear;
       c=mix(c,vec3(.155,.155,.146)*(.87+.24*chips-.63*slot),grate);
       float repair=soft(vPos.xz*.47)+.175*soft(vPos.xz*2.9);
-      c*=1.-.16*smoothstep(.8,.85,repair)*close*clear;
+      c*=1.-.19*smoothstep(.8,.85,repair)*close*clear;
+      // Coarse repairs, irregular tar seams and a worn shoulder. World space
+      // holds the cracks still through road bends, with distance filtering.
+      vec2 groundPoint=vPos.xz;
+      float widthAA=max(.004,length(fwidth(groundPoint)));
+      float nearby=1.-smoothstep(.015,.13,widthAA);
+      float grainy=texture2D(uAggregate,groundPoint/10.).r-.5;
+      float scars=soft(groundPoint*.66)+.21*soft(groundPoint*3.5)+.04*grainy;
+      float crack=1.-smoothstep(.001,.008+.28*widthAA,abs(scars-.53));
+      float spall=smoothstep(.56,.79,soft(groundPoint*.89)+.23*wear);
+      float verge=1.-smoothstep(.32,1.36,gutter);
+      float seam=(1.-smoothstep(.004,.027+widthAA,abs(gutter-.38-.038*wear)));
+      float roadBody=1.-channel;
+      c*=1.+roadBody*close*(.24*grainy-.35*seam*clear-.39*crack*spall*nearby);
+      c+=vec3(.099,.077,.056)*verge*spall*roadBody*clear*close;
+      c*=1.-.32*(1.-smoothstep(.02,.21,gutter))*clear*close;
       #endif
       worn = clamp(.82+.36*chips+.2*mottling,.42,.98);
       #ifdef LOCAL_LANES
@@ -1667,6 +1694,7 @@ export const streetFragment = /* glsl */ `
     if (rain > 0.01) c = mirror(c, water, across, along, half_);
     #ifdef COURTYARD
     c *= 1.-dot(surrounding(vPos.xz),vec2(.34,.35));
+    if(vDist<105.) c *= 1.-vec3(.42,.38,.32)*porchShadow(vPos);
     #endif
     gl_FragColor = vec4(haze(c, vDist, vPos), 1.0 - smoothstep(210.0, 270.0, vDist));
   }

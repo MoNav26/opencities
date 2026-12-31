@@ -912,6 +912,7 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     close?.step(renderer, camera);
     // Both eyes share one picture, which the cut between two maps can't follow yet, so a headset shows this map alone.
     frontage?.follow(look.x, look.z, !person && !vehicle?.frame && cam.distance < 300, paving);
+    frontage?.shade(renderer);
     if (city.garden && !streaming && (person || cam.distance < 650))
       city.garden.step(person?.at.x ?? look.x, person?.at.z ?? look.z, here, city.trees(), wallVersion + here.length, wake);
     if (headset) { for (const t of tags) t.node.style.visibility = "hidden"; city.clip(camera.position, city.far.value); city.before(renderer); return renderer.render(city.scene, headset.eyes); }
@@ -1578,7 +1579,7 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     },
     streetscape(items: StreetItem[], yards: number[][] = [], neighbors: number[][] = []) {
       frontage?.dispose();
-      frontage = streetscape(yards,items, city.scene, city.ground, city.light,neighbors);
+      frontage = streetscape(yards,items, city.scene, city.ground, {...city.light,...city.garden?.uniforms,uStorm:city.skin.uniforms.uStorm},neighbors);
       wake();
     },
     miniature(enabled: boolean) { miniature = enabled && !!lens; wake(); return miniature; },
