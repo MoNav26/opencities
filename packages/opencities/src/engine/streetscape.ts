@@ -19,6 +19,8 @@ export function streetscape(items: StreetItem[], scene: THREE.Scene, ground: Gro
       void main() { gl_FragColor=vec4(shade,1.); }`
   });
   const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(), material, 4096);
+  // Compile the same instance attributes even when the opening view is empty.
+  mesh.setColorAt(0, new THREE.Color());
   mesh.count = 0;
   mesh.frustumCulled = false;
   scene.add(mesh);

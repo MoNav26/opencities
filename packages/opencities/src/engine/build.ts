@@ -327,7 +327,7 @@ export async function buildCity(data: SceneData, look: Look, extras: Extras & { 
   const ground = groundOf(data.hills), decks = data.decks ?? [];
   const detail = buildDetail({ ...extras, town: look.photo, open: look.open, conifers: look.conifers }, scene, () => Array.from(standing, (s) => s.solid.geometry), sun, ground, Boolean(data.hills), shadowOf);
   const extra = { defines: detail.defines, uniforms: detail.uniforms };
-  const garden = extras.style === "islamabad" ? courtyard() : null;
+  const garden = twinCity(extras.style) ? courtyard() : null;
   if (garden) {
     extra.defines.COURTYARD = 1;
     Object.assign(extra.uniforms, garden.uniforms, { uClock: time });

@@ -296,6 +296,16 @@ export const buildingFragment = /* glsl */ `
       #ifdef TERRACES
       if (tall < 14.0 && kind < 2.5 && n.y > .98) {
         vec2 slab = mat2(.8,.6,-.6,.8) * vPos.xz / 2.6;
+        #ifdef COURTYARD
+        // Differentiate whitewashed and weathered cement terraces by building.
+        float coat = hash(vec3(seed,5.3,7.4));
+        float dryRoof = smoothstep(.32,.87,coat);
+        vec2 drift = vPos.xz*vec2(.54,.78) + seed*19.;
+        float staining = sin(drift.x+.46*sin(drift.y*2.))*sin(drift.y+sin(drift.x*1.7));
+        paint *= mix(vec3(.91,.86,.82),vec3(1.14,1.14,1.13),dryRoof);
+        paint *= 1.+close*(.038*staining+.024*sin(drift.x*3.+drift.y));
+        slab += vec2(seed,coat)*5.;
+        #endif
         vec2 aa = fwidth(slab);
         float joints = max(band(slab.x, .0,.018,aa.x),band(slab.y,.0,.018,aa.y));
         paint *= vec3(1.02,.996,.95) * (.95 + .08 * pick - .23 * joints * close);
@@ -377,6 +387,10 @@ export const buildingFragment = /* glsl */ `
         float groove = band(fract(vWall.y*3.),.0,.085,min(.5,fwidth(vWall.y)*3.));
         float finish = fade*max(pier,baseStone)*(1.-smoothstep(.08,.28,fwidth(vWall.y)));
         paint = mix(paint,mix(vec3(.49,.31,.22),stone,pick)*(1.-.33*groove),finish);
+        // A recessed stone bay changes material at the floor band.
+        float bay = 1.-smoothstep(.1,.24,abs(at.x-.5));
+        float panel = band(at.y,.03,.245,px.y)*bay*body*fade;
+        paint = mix(paint,stone*vec3(.85,.81,.73),panel*.58*step(.57,pick));
         float hood = band(at.y,.79,.94,px.y)*body;
         paint *= 1.+fade*(.15*cap-.24*hood-.13*band(at.x,.22,.28,px.x)*body);
         #endif
