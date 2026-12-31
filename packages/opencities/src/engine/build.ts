@@ -34,6 +34,7 @@ import { FREEWAY, type Walks } from "./freeways.ts";
 import type { Lifts } from "./gondolas.ts";
 import type { Gate } from "./gates.ts";
 import { type Beyond, buildBeyond, buildHills, type Deck, type DeckPaths, decksOf, footing, type Ground, groundOf, type Hills, liningOf } from "./hills.ts";
+import { withRoads } from "./level.ts";
 import { MEADOW } from "./garden-kinds.mjs";
 import { sandOnIslands } from "./islets.ts";
 import { BOX, fallBox, floorOf, MELT, snowLine } from "./weather.ts";
@@ -327,7 +328,7 @@ export async function buildCity(data: SceneData, look: Look, extras: Extras & { 
   /** Tells the light from windows that a building came or went. */
   let spilling = () => {};
   let closed = false, rails: Awaited<ReturnType<typeof buildRails>> | null = null, piers: Awaited<ReturnType<typeof buildPiers>> | null = null, boats: ReturnType<typeof buildBoats> | null = null;
-  const ground = groundOf(data.hills), decks = data.decks ?? [];
+  const ground = groundOf(withRoads(data.hills, data.roads)), decks = data.decks ?? [];
   const detail = buildDetail({ ...extras, town: look.photo, open: look.open, conifers: look.conifers }, scene, () => Array.from(standing).filter((s) => !held.has(s)).map((s) => s.solid.geometry), sun, ground, Boolean(data.hills), shadowOf);
   const extra = { defines: detail.defines, uniforms: detail.uniforms }, dark = darkens(light.uniforms);
 
