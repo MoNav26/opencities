@@ -949,6 +949,18 @@ export const terrainFragment = /* glsl */ `
       float variation = (fleck(p*.18)-.5)*.29+(fleck(p*1.3)-.5)*.16+(fleck(p*.04)-.5)*.25;
       vec3 soil = mix(vec3(1.),vec3(1.14,.93,.90),lawn);
       c *= mix(vec3(1.),soil*(1.+variation*(.49+.51*lawn)),nearGround*dry*(1.-street)*(1.-uSnow));
+      // Unraised frontage paving, including gaps between mapped sidewalks and gates.
+      if(vDist<80. && lawn<.25 && dry>.9 && street<.2) {
+        vec2 block = mat2(.8,-.6,.6,.8)*p/vec2(.47,.27);
+        block.x+=mod(floor(block.y),2.)*.5;
+        vec2 rim=abs(fract(block)-.5);
+        float aa=max(fwidth(block.x),fwidth(block.y));
+        float seam=smoothstep(.456-min(aa,.15),.51,max(rim.x,rim.y));
+        float joint=(1.-smoothstep(.06,.48,aa))*seam;
+        float sand=fleck(p*26.)-.5;
+        float light=1.-smoothstep(24.,80.,vDist);
+        c*=1.+light*(.12*sand+.19*(fleck(floor(block)*2.)-.5)-.29*joint-.035)*(1.-uSnow);
+      }
       c *= 1.-nearGround*dry*dot(cover,vec2(.59,.42));
       if (dry < 1.) {
         vec3 ray = normalize(vPos-cameraPosition);
@@ -1562,6 +1574,25 @@ export const streetFragment = /* glsl */ `
       c = mix(vec3(0.49,0.495,0.50),vec3(0.76,0.715,0.645),stone);
       if(edge<0.36) c = vec3(0.84,0.81,0.74)*(0.91+0.12*stone);
       c *= (1.0+0.17*grain+0.16*bevel-0.49*cut);
+      #if defined(LOCAL_PAVING) && defined(COURTYARD)
+      // Staggered precast units with a soldier course behind the kerb.
+      vec2 paving = vec2((edge-.36)/.24,along/.42);
+      paving.y+=.5*mod(floor(paving.x),2.);
+      float footprint = max(fwidth(paving.x),fwidth(paving.y));
+      float pavingAA = min(.15,footprint*.5);
+      float coarse = texture2D(uAggregate,vPos.xz/8.).r-.5;
+      if(edge>=.36){
+        vec2 border=abs(fract(paving)-.5);
+        float line=smoothstep(.464-pavingAA,.5,max(border.x,border.y));
+        float crisp=1.-smoothstep(.1,.66,footprint);
+        vec3 sand=mix(vec3(.62,.575,.51),vec3(.74,.688,.605),hash(floor(paving)));
+        if(edge<.61) sand*=vec3(.81,.665,.56);
+        float patches=soft(vPos.xz*.67);
+        c=mix(c,sand*(.91+.16*patches+.24*coarse-.27*line*crisp+.13*grain),close);
+      } else {
+        c*=.86+.24*coarse+.1*soft(vPos.xz*3.);
+      }
+      #endif
       if(edge<0.36){
         vec3 face=normalize(cross(dFdx(vPos),dFdy(vPos)));
         float upright=1.0-smoothstep(.1,.6,abs(face.y));
@@ -1591,6 +1622,14 @@ export const streetFragment = /* glsl */ `
       float wear = soft(vec2(across*1.6,along*.13));
       c *= 1.+.39*grit+.12*(wear-.5)-rubber*.09*wear;
       c += vec3(.049,.042,.033)*dust*(.5+wear);
+      // A worn concrete channel and recessed gratings. Stop at junctions.
+      float channel=(1.-smoothstep(.31,.39,gutter))*clear*close;
+      float joint=1.-smoothstep(.003,.021,abs(fract(along/1.6)-.5));
+      c=mix(c,vec3(.40,.383,.358)*(.92+.15*wear+.19*chips-.29*joint),channel);
+      float grate=drain*clear;
+      c=mix(c,vec3(.155,.155,.146)*(.87+.24*chips-.63*slot),grate);
+      float repair=soft(vPos.xz*.47)+.175*soft(vPos.xz*2.9);
+      c*=1.-.16*smoothstep(.8,.85,repair)*close*clear;
       #endif
       worn = clamp(.82+.36*chips+.2*mottling,.42,.98);
       #ifdef LOCAL_LANES

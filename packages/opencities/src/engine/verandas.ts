@@ -119,7 +119,11 @@ function finishes(uniforms: THREE.ShaderMaterial["uniforms"]) {
   });
 }
 
-export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, uniforms: THREE.ShaderMaterial["uniforms"]) {
+export type Pavement = { floor(x:number, base:number, z:number):number };
+
+// Sample the same geometry that is visible under the gate, including raised kerbs.
+export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, uniforms: THREE.ShaderMaterial["uniforms"], neighbors:number[][]=[]) {
+  let pavement:Pavement|undefined;
   const shader = finishes(uniforms);
   const batch = (shape: THREE.BufferGeometry, capacity: number) => {
     const mesh = new THREE.InstancedMesh(shape, shader, capacity);
@@ -138,9 +142,16 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
   const batches = [boxes,rounds,leaves,arches];
   const frame = new THREE.Object3D(), tint = new THREE.Color();
 
-  function house([a,b,n,e,h,top,,, ...ring]: number[]) {
+  function house(row:number[]) {
+    const [a,b,n,e,h,top] = row, ring=row.slice(8,16);
+    // The optional last field is the verified clear depth for a nearby facade.
+    const depthLimit=row[16]??5.9;
+    const compact=depthLimit<4, scale=compact?1:depthLimit/5.9;
     const angle = Math.atan2(n,-e);
-    const level = (u:number,v:number) => ground(a-e*u+n*v,-b-n*u-e*v);
+    const level = (u:number,v:number) => {
+      const x=a-e*u+n*v*scale, z=-b-n*u-e*v*scale, base=ground(x,z);
+      return v>0 && pavement ? pavement.floor(x,base,z) : base;
+    };
     const floor = level(0,0);
     const roof = ring.reduce((sum,x,i) => i%2 ? sum : sum+ground(x,-ring[i+1])/4, 0) + top-.65-floor;
     const slab = THREE.MathUtils.clamp(roof/2,2.82,3.65);
@@ -161,10 +172,10 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
       if (group.mesh.count>=group.capacity) return;
       frame.rotation.set(0,angle,0);
       frame.position.set(a,floor+y,-b);
-      frame.translateX(x*side).translateZ(z);
+      frame.translateX(x*side).translateZ(z>0?z*scale:z);
       frame.rotateY(spin);
       frame.rotateZ(lean);
-      frame.scale.set(w,t,d);
+      frame.scale.set(w,t,z>0?d*scale:d);
       frame.updateMatrix();
       const i=group.mesh.count++;
       group.mesh.setMatrixAt(i,frame.matrix);
@@ -173,11 +184,70 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
       group.finish.setXYZ(i,kind===Wood && t>w && t>d ? 11 : kind,shade,floor);
     }
     const pier = 2.12-h;
-    const edge = level(0,5.5)-floor;
-    const far = Math.max(edge,0);
-    const low = Math.min(edge,0)-.5;
+    const streetLevel=(u:number,v=5.5)=>level(u*side,v)-floor;
+    const baseLine=Array.from({length:13},(_,i)=>streetLevel(h*(i/6-1)));
+    const low = Math.min(0,...baseLine,streetLevel(-h,.1),streetLevel(h,.1))-.45;
+    const edge = Math.max(...baseLine.slice(Math.floor(4.2*6/h),12));
+    const far = Math.max(...baseLine);
     const lip = slab+.16;
     const roofLine = Math.max(roof+.44,lip+2.25);
+    const dark = 0x182128;
+    // On a narrow setback use a shallow entrance and reveal rather than
+    // squeezing a drive or a rooftop tank into an unchecked area.
+    function infill() {
+      const deep=depthLimit>1.5, projection=deep?1.38:depthLimit*.74;
+      const faces=Math.max(2,Math.round(2*h/3.65)), pitch=2*h/faces;
+      const mid=roofLine-slab, lower=streetLevel(-h+pitch/2,.36);
+      const cladding=screen||form===3;
+      const wall=cladding?clay:plaster, material=cladding?Brick:Render;
+      const bottom=Math.min(lower,streetLevel(0,.25),streetLevel(h,.25))-.37;
+      part(0,.09,(bottom+roofLine)/2,2*h,.18,roofLine-bottom,wall,material);
+      part(0,.19,bottom+.37,2*h,.13,.74,basalt,Stone);
+      for(const y of [slab,roofLine]) {
+        part(0,projection/2,y,2*h+.04,projection,.19,ivory);
+        part(0,projection-.06,y-.13,2*h,.12,.07,metal,Iron);
+      }
+      const balcony=(seed>>>3)%faces;
+      for(let i=0;i<faces;i++) {
+        const u=-h+pitch*(i+.5);
+        const projected=deep && i===balcony;
+        const front=projected?.31:.24;
+        if(i===0){
+          const height=Math.max(1.8,slab-lower-.34);
+          part(u,.235,lower+height/2,pitch*.8,.108,height,metal,Iron);
+          for(let j=0;j<11;j++)part(u,.303,lower+height*(j+.5)/11,pitch*.74,.049,height/11-.023,wood,Wood);
+          for(const s of [-1,1]){
+            part(u+s*.09,.36,lower+1.02,.043,.057,.42,0xc9ad75,Iron);
+            part(u+s*pitch*.43,.29,lower+1.97,.11,.16,.24,0xffe8bf,Light);
+          }
+          part(u,.22,lower+.024,pitch*.86,.41,.16,0x918980,Stone);
+        } else {
+          windowBay(u,.24,slab*.58,pitch*.62,slab*.5,3);
+          if(screen||arcade)for(let j=0;j<8;j++)part(u+pitch*(j-3.5)*.078,.406,slab*.58,.027,.04,slab*.54,metal,Iron);
+        }
+        windowBay(u,front,slab+mid*.52,pitch*(projected?.81:.66),mid*(projected?.79:.58),3);
+        if(projected){
+          const x=u-pitch*.45;
+          part(x,.7,slab+mid/2,.17,1.39,mid,rock,finish);
+          if(screen)part(x+pitch*.21,1.22,slab+mid/2,pitch*.41,.15,mid,clay,Screen);
+          if(arcade)part(u,1.23,roofLine-.42,pitch-.16,.2,.8,plaster,Render,1,arches);
+          for(const y of [.18,1.1])part(u,1.32,slab+y,pitch,.075,.076,metal,Iron);
+          for(let j=0;j<17;j++)part(u+(j-8)*pitch/17,1.32,slab+.62,.033,.04,.91,metal,Iron);
+        } else if(pergola||form===5){
+          for(let j=0;j<4;j++)part(u-pitch*.39+j*.115,projection-.065,slab+mid/2,.065,.13,mid,wood,Wood);
+        }
+        part(u+pitch*.46,.23,roofLine*.5,.15,.17,roofLine,rock,finish);
+      }
+      if(deep){
+        const x=h-.52, y=streetLevel(x,.82);
+        part(x,.82,y+.18,.63,.53,.49,clay);
+        shrub(x,.82,y+.41,1.03,2);
+      }
+    }
+    if(compact) {
+      infill();
+      return;
+    }
     // The recessed drive, soffit and back door are within the screened forecourt.
     // Fit the crossfall in local, unmirrored coordinates. The two wheel
     // tracks can be several centimetres apart in elevation on a hillside.
@@ -205,7 +275,6 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
     }
     const rise = roofLine-lip, middle = lip+rise/2;
     const span = 2*h-4.28, bay = 2.07;
-    const dark = 0x182128;
     function windowBay(u:number,z:number,y:number,w:number,t:number,panes:number) {
       part(u,z,y,w,.09,t,dark,Iron,.62);
       part(u,z+.06,y,w-.13,.04,t-.13,[0x344654,0x364346,0x263546,0x343b40][(seed>>>24)%4],Glass);
@@ -313,12 +382,14 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
       for(let i=0;i<3;i++)part(center,5.62,front-.29+i*.078,width,.044,.027,metal,Iron);
     }
     part(center,5.4,front+.047,width+.14,.34,.105,ivory);
-    part(center,5.53,edge+.14,width,.065,.34,basalt,Stone);
-    const gateBase=level(door*side,5.44)-floor;
-    const gateRise=Math.max(1.99,far+2.04-gateBase);
+    part(center,5.53,(low+edge+.31)/2,width,.065,edge+.31-low,basalt,Stone);
+    const gateBase=Math.max(streetLevel(door-.55),streetLevel(door+.55),streetLevel(door))+.047;
+    const gateRise=2.02;
+    const motorBase=Math.max(...Array.from({length:11},(_,i)=>streetLevel(pier+(i-5)*.34)))+.07;
+    const gateTop=gateBase+2.13, motorTop=motorBase+2.1;
     for(const u of [-h+.24,4.06-h,h-1.71,h-.24]){
       const bottom=level(u*side,5.42)-floor-.35;
-      const high=far+2.14;
+      const high=u<4.1-h?motorTop:gateTop;
       part(u,5.43,(bottom+high)/2,.36,.42,high-bottom,arcade || form===0?rock:plaster,arcade || form===0?finish:Render);
       part(u,5.43,high+.05,.42,.485,.11,basalt,Stone);
       part(u,5.655,high-.47,.14,.08,.35,iron,Iron);
@@ -331,26 +402,38 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
       for(let j=0;j<13;j++)part(door,5.45,gateBase+.15+j*.145,1.04,.08,.126,gate===2?wood:metal,gate===2?Wood:Iron);
     }
     part(door-.38,5.54,gateBase+1.04,.04,.068,.53,0xb09462,Iron);
-    part(door,5.32,far+2.26,1.98,.93,.15,ivory);
-    part(door,5.32,far+2.155,1.33,.84,.06,wood,Wood);
+    part(door,5.32,gateTop+.12,1.98,.93,.15,ivory);
+    part(door,5.32,gateTop+.015,1.33,.84,.06,wood,Wood);
+    // Close the space under each level gate with individually cut kick plates.
+    function skirt(x:number,width:number,base:number,count:number) {
+      const w=width/count;
+      for(let j=0;j<count;j++){
+        const u=x+(j+.5-count/2)*w;
+        const y=streetLevel(u,5.39)-.055;
+        const top=base+.12;
+        if(y<top)part(u,5.385,(y+top)/2,w+.002,.116,top-y,iron,Iron);
+      }
+    }
+    skirt(door,1.14,gateBase,6);
     if(gate!==2) {
+      skirt(pier,3.38,motorBase,16);
       for(const s of [-1,1]){
         const x=pier+s*.85;
-        part(x,5.34,edge+.83,1.69,.12,1.6,0x141a19,Iron);
+        part(x,5.34,motorBase+.83,1.69,.12,1.6,0x141a19,Iron);
         if(gate===0) {
-          for(let i=0;i<11;i++)part(x,5.44,edge+.14+i*.134,1.56,.06,.109,metal,Iron);
+          for(let i=0;i<11;i++)part(x,5.44,motorBase+.14+i*.134,1.56,.06,.109,metal,Iron);
         } else {
-          for(let i=0;i<10;i++)part(x-.70+i*.155,5.44,edge+.84,.128,.075,1.43,gate===1?wood:metal,gate===1?Wood:Iron);
+          for(let i=0;i<10;i++)part(x-.70+i*.155,5.44,motorBase+.84,.128,.075,1.43,gate===1?wood:metal,gate===1?Wood:Iron);
         }
-        for(const y of [.11,1.59,1.98])part(x,5.48,edge+y,1.68,.094,.077,iron,Iron);
-        for(let i=0;i<13;i++)part(x-.78+i*.13,5.44,edge+1.78,.036,.052,.41,metal,Iron);
-        if(gate===3)for(const y of [.37,1.31])part(x,5.5,edge+y,1.65,.06,.058,0x877451,Iron);
-        part(pier+s*.115,5.56,edge+1.04,.04,.105,.52,0xb09462,Iron);
+        for(const y of [.11,1.59,1.98])part(x,5.48,motorBase+y,1.68,.094,.077,iron,Iron);
+        for(let i=0;i<13;i++)part(x-.78+i*.13,5.44,motorBase+1.78,.036,.052,.41,metal,Iron);
+        if(gate===3)for(const y of [.37,1.31])part(x,5.5,motorBase+y,1.65,.06,.058,0x877451,Iron);
+        part(pier+s*.115,5.56,motorBase+1.04,.04,.105,.52,0xb09462,Iron);
       }
     } else {
       // Roll the gate back to leave the covered bay visible.
-      part(pier-1.39,5.43,edge+.93,.56,.14,1.86,iron,Iron);
-      for(let i=0;i<12;i++)part(pier-1.39,5.515,edge+.11+i*.146,.48,.05,.12,wood,Wood);
+      part(pier-1.39,5.43,motorBase+.93,.56,.14,1.86,iron,Iron);
+      for(let i=0;i<12;i++)part(pier-1.39,5.515,motorBase+.11+i*.146,.48,.05,.12,wood,Wood);
     }
     // Intercom, service panel and a downpipe tucked against the porch.
     const box = center+width/2-.47;
@@ -372,14 +455,16 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
     }
     const planter=width*(gate===2?.52:.67);
     const pots=seed%2===0;
+    const start=center-.15-planter/2;
+    const bed=Math.max(streetLevel(start,5.69),streetLevel(start+planter,5.69),streetLevel(center,5.69));
     if(!pots) {
-      part(center-.15,5.69,edge+.195,planter,.36,.47,rock,finish);
-      part(center-.15,5.69,edge+.43,planter-.09,.31,.032,0x3d3622);
+      part(center-.15,5.69,(low+bed+.43)/2,planter,.36,bed+.43-low,rock,finish);
+      part(center-.15,5.69,bed+.43,planter-.09,.31,.032,0x3d3622);
     }
     const count=pots?2:Math.ceil(planter/.93);
     for(let j=0;j<count;j++){
       const u=center-.15+planter*((j+.5)/count-.5);
-      const base=pots?level(u*side,5.69)-floor:edge;
+      const base=pots?streetLevel(u,5.69):bed;
       if(pots) {
         part(u,5.69,base+.21,.39,.38,.47,clay);
         part(u,5.69,base+.43,.44,.41,.087,0xc37653);
@@ -401,13 +486,16 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
 
   let lastX=Infinity,lastZ=Infinity;
   return {
-    follow(x:number,z:number,display:boolean) {
+    follow(x:number,z:number,display:boolean,paving?:Pavement) {
       for(const {mesh} of batches) mesh.visible=display;
-      if(!display || Math.hypot(x-lastX,z-lastZ)<12) return;
+      if(!display || (pavement===paving && Math.hypot(x-lastX,z-lastZ)<12)) return;
+      pavement=paving;
       lastX=x;lastZ=z;
       for(const {mesh} of batches) mesh.count=0;
       const distance = ([a,b]:number[]) => Math.hypot(x-a,z+b);
-      const closest = rows.filter(r=>distance(r)<88).sort((a,b)=>distance(a)-distance(b));
+      const closest = rows.filter(r=>distance(r)<88);
+      for(const r of neighbors)if(Math.abs(x-r[0])<76 && Math.abs(z+r[1])<76 && distance(r)<76)closest.push(r);
+      closest.sort((a,b)=>distance(a)-distance(b));
       for(const row of closest.slice(0,24)) house(row);
       for(const {mesh,finish} of batches) {
         mesh.instanceMatrix.needsUpdate=true;

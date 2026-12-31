@@ -104,6 +104,46 @@ test("driveway tiles follow the crossfall on either side of a road", () => {
   }
 });
 
+test("gates follow raised pavement even when it arrives after the first frame", () => {
+  const scene = new Scene(), row = [0,0,0,1,5,7,0,15,-5,0,5,0,5,-12,-5,-12];
+  const layer = verandas([row],scene,()=>0,{});
+  const paving = {floor:(x,base,z)=>z<-5?base+.19+.12*x:base};
+  const door = () => {
+    const walls = scene.children[0];
+    for(let i=0;i<walls.count;i++){
+      const m=walls.instanceMatrix.array.subarray(i*16,i*16+16);
+      if(Math.abs(Math.abs(m[0])-1.14)<.001 && Math.abs(m[5]-2.02)<.001)return m.slice();
+    }
+    assert.fail("missing pedestrian gate");
+  };
+  layer.follow(0,0,true);
+  const earlier=door();
+  layer.follow(0,0,true,paving);
+  const m=door();
+  assert.notEqual(earlier[13],m[13]);
+  for(const x of [-.57,0,.57])assert.ok(m[13]-m[5]/2>paving.floor(m[12]+x,0,m[14]));
+  layer.dispose();
+});
+
+test("nearby houses stay within screened depth and narrow fronts omit rooftop tanks", () => {
+  for(const depth of [.66,1.25,2.55,4.4,5.9]) {
+    const scene = new Scene(), row = [0,0,0,1,5,7,0,15,-5,0,5,0,5,-12,-5,-12,depth];
+    const layer=streetscape([],[],scene,()=>0,{},[row]);
+    layer.follow(0,0,true);
+    assert.ok(scene.children[0].count>20);
+    if(depth<4)assert.equal(scene.children[1].count,0);
+    for(const mesh of scene.children){
+      for(let i=0;i<mesh.count;i++){
+        const m=mesh.instanceMatrix.array.subarray(i*16,i*16+16);
+        assert.ok(m.every(Number.isFinite));
+        assert.ok(-m[14]<=depth+.001);
+      }
+    }
+    layer.dispose();
+    assert.equal(scene.children.length,0);
+  }
+});
+
 test("mapped street pieces follow the camera and leave the scene on disposal", () => {
   const scene=new Scene();
   const layer=streetscape([], [["wall",0,0,2,0],["bench",360,0,361.6,0]],scene,()=>1,{});

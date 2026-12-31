@@ -1,13 +1,13 @@
 import * as THREE from "three";
-import { verandas } from "./verandas.ts";
+import { verandas, type Pavement } from "./verandas.ts";
 import type { Ground } from "./hills.ts";
 
 // Metres east and north of the map centre. Only previously checked open-map
 // lines and public benches belong here. These are decorative, never collisions.
 export type StreetItem = ["wall" | "fence" | "bench", number, number, number, number];
 
-export function streetscape(yards: number[][], items: StreetItem[], scene: THREE.Scene, ground: Ground, uniforms: THREE.ShaderMaterial["uniforms"]) {
-  const homes = yards.length ? verandas(yards, scene, ground, uniforms) : null;
+export function streetscape(yards: number[][], items: StreetItem[], scene: THREE.Scene, ground: Ground, uniforms: THREE.ShaderMaterial["uniforms"], neighbors:number[][] = []) {
+  const homes = yards.length || neighbors.length ? verandas(yards, scene, ground, uniforms, neighbors) : null;
   const material = new THREE.ShaderMaterial({
     uniforms, vertexShader: `
       uniform vec3 uGround, uSun;
@@ -29,8 +29,8 @@ export function streetscape(yards: number[][], items: StreetItem[], scene: THREE
   const transform = new THREE.Object3D(), tint = new THREE.Color();
   let lastX = Infinity, lastZ = Infinity;
   return {
-    follow(x: number, z: number, display: boolean) {
-      homes?.follow(x, z, display);
+    follow(x: number, z: number, display: boolean, paving?:Pavement) {
+      homes?.follow(x, z, display, paving);
       mesh.visible = display;
       if (!display || Math.hypot(x-lastX,z-lastZ)<24) return;
       lastX=x; lastZ=z;
