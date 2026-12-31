@@ -1,3 +1,5 @@
+import { streetscape, type StreetItem } from "./streetscape.ts";
+import { makeLens } from "./lens.ts";
 import { meaning } from "./gesture.ts";
 import { houseLayer } from "./houses.ts";
 import { twinCity } from "./styles.ts";
@@ -802,6 +804,9 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     out.toBlob(done, "image/jpeg", 0.92);
   };
   const flare = sunFlare(renderer, city.pictures.uniforms);
+  let frontage: ReturnType<typeof streetscape> | undefined;
+  const lens = city.garden && !city.closeUp.small ? makeLens() : null;
+  let miniature = false;
   const draw = (now: number) => {
     frame = 0;
     // Render once to start streaming, then skip hidden intermediate renders.
@@ -879,6 +884,9 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     houses?.step(person?.at.x ?? look.x, person?.at.z ?? look.z, person || vehicle?.frame ? 0 : cam.distance);
     close?.step(renderer, camera);
     // Both eyes share one picture, which the cut between two maps can't follow yet, so a headset shows this map alone.
+    frontage?.follow(look.x, look.z, !person && !vehicle?.frame && cam.distance < 300);
+    if (city.garden && !streaming && (person || cam.distance < 650))
+      city.garden.step(person?.at.x ?? look.x, person?.at.z ?? look.z, here, city.trees(), wallVersion + here.length, wake);
     if (headset) { for (const t of tags) t.node.style.visibility = "hidden"; city.clip(camera.position, city.far.value); city.before(renderer); return renderer.render(city.scene, headset.eyes); }
     city.before(renderer);
     if (next) {
@@ -886,6 +894,8 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
       next.look(camera, look, riding ? 2200 : 900 + cam.distance * 2);
       next.step(settle, still ? 0 : dt, !!person);
       next.render(city.scene, camera, look, riding ? 60 : cam.distance, city.far.value, city.scale.value, trafficUrl);
+    } else if (lens && !person && !vehicle?.frame && (miniature || cam.distance < 650)) {
+      lens.draw(renderer, city.scene, camera, camera.position.distanceTo(look), miniature);
     } else renderer.render(city.scene, camera);
     city.finish(renderer);
     flare.draw(camera, city.sun(), dt, still, wake);
@@ -1238,6 +1248,8 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     edge.material.dispose();
     close?.dispose();
     houses?.dispose();
+    frontage?.dispose();
+    lens?.dispose();
     paving?.dispose();
     next?.dispose();
     flare.dispose();
@@ -1512,6 +1524,17 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     /** Tints every building by how much is known about it. */
     needsHelp(show: boolean) { city.setHelp(show); next?.setHelp(show); wake(); },
     /** Moves the sun, or brings out the moon and the city's lights. Places open in the afternoon. */
+    streetscape(items: StreetItem[]) {
+      frontage?.dispose();
+      frontage = streetscape(items, city.scene, city.ground, city.light);
+      wake();
+    },
+    miniature(enabled: boolean) { miniature = enabled && !!lens; wake(); return miniature; },
+    async accelerate(enabled: boolean) {
+      const ok = await city.garden?.accelerate(enabled);
+      wake();
+      return !!ok;
+    },
     time(t: Time) { city.setTime(t); next?.setTime(t); wake(); },
     weather(w: "rain" | "snow" | null) { city.setWeather(w); next?.setWeather(w); wake(); },
     /** Brings out the cherry blossoms, or puts them away. Null follows the calendar, as when a place opens. */

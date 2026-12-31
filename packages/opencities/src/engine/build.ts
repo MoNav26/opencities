@@ -1,3 +1,4 @@
+import { courtyard } from "./courtyard.ts";
 import * as THREE from "three";
 import { flowers } from "./season.ts";
 import { type Car, copyTraffic, fitBuses, joined, lanesOf, moveCars, type Road, type Rules } from "./traffic.ts";
@@ -326,6 +327,11 @@ export async function buildCity(data: SceneData, look: Look, extras: Extras & { 
   const ground = groundOf(data.hills), decks = data.decks ?? [];
   const detail = buildDetail({ ...extras, town: look.photo, open: look.open, conifers: look.conifers }, scene, () => Array.from(standing, (s) => s.solid.geometry), sun, ground, Boolean(data.hills), shadowOf);
   const extra = { defines: detail.defines, uniforms: detail.uniforms };
+  const garden = extras.style === "islamabad" ? courtyard() : null;
+  if (garden) {
+    extra.defines.COURTYARD = 1;
+    Object.assign(extra.uniforms, garden.uniforms, { uClock: time });
+  }
 
   // Flat layers are painted in order without depth, so they never flicker against each other.
   const flat = (geometry: THREE.BufferGeometry, color: string, order: number, water = 0, lamp = 0, edge?: string) => {
@@ -732,6 +738,7 @@ export async function buildCity(data: SceneData, look: Look, extras: Extras & { 
     scene,
     ground,
     scale,
+    garden,
     ballpark,
     far: uFar,
     light: light.uniforms,
@@ -1026,6 +1033,7 @@ export async function buildCity(data: SceneData, look: Look, extras: Extras & { 
       if (closed) return;
       closed = true;
       leave();
+      garden?.dispose();
       surfaces.dispose();
       rails?.dispose();
       for (const unload of mounted) unload();

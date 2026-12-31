@@ -81,6 +81,17 @@ const photo = /* glsl */ `
   #endif
 `;
 /** Light from the sky on something that faces n: warm from the side of the sun, blue from the other. An overcast sky lights every side alike. Comes after `fog`. */
+const yardLight = /* glsl */ `
+  #ifdef COURTYARD
+  uniform sampler2D uCourtyard;
+  uniform vec2 uCorner;
+  vec2 surrounding(vec2 p) {
+    vec2 uv = (p-uCorner)/256., d = abs(uv-.5);
+    return texture2D(uCourtyard,uv).rg*(1.-smoothstep(.40,.49,max(d.x,d.y)));
+  }
+  #endif
+`;
+
 export const skylight = /* glsl */ `
   vec3 skylight(vec3 n) {
     vec2 sunny = uDisc.xz / max(length(uDisc.xz), 0.001);
@@ -161,6 +172,7 @@ export const buildingFragment = /* glsl */ `
   ${fog}
   ${photo}
   ${sunlight}
+  ${yardLight}
   ${skylight}
   uniform vec3 uTone[4]; uniform float uHelp; uniform float uShow; uniform vec3 uWalls[6]; uniform vec3 uRoofs[3]; uniform float uStorm; uniform float uHours; uniform vec3 uSky;
   ${mirror}
@@ -359,6 +371,15 @@ export const buildingFragment = /* glsl */ `
         float baseStone = 1.0-smoothstep(.36,.46,vWall.y);
         vec3 stone = mix(vec3(.46,.37,.30),vec3(.65,.61,.53),pick);
         paint = mix(paint,stone,fade*max(baseStone,strip*.84));
+        #ifdef COURTYARD
+        // Recessed surrounds and narrow cladding courses on the plinth and piers.
+        float pier = band(at.x,.035,.22,px.x)*body;
+        float groove = band(fract(vWall.y*3.),.0,.085,min(.5,fwidth(vWall.y)*3.));
+        float finish = fade*max(pier,baseStone)*(1.-smoothstep(.08,.28,fwidth(vWall.y)));
+        paint = mix(paint,mix(vec3(.49,.31,.22),stone,pick)*(1.-.33*groove),finish);
+        float hood = band(at.y,.79,.94,px.y)*body;
+        paint *= 1.+fade*(.15*cap-.24*hood-.13*band(at.x,.22,.28,px.x)*body);
+        #endif
         paint *= 1.0 + fade*(.11*cap + body*(.13*band(at.y,.90,.99,px.y) - .34*band(at.y,.8,.9,px.y)));
       }
       #endif
@@ -545,6 +566,15 @@ export const buildingFragment = /* glsl */ `
     lit *= mix(0.72, 1.0, smoothstep(0.0, 14.0, over));
     // Sunny streets throw warm light back up the walls.
     if (!roof) lit += paint * uBeam * vec3(0.12, 0.10, 0.07) * exp(-max(over, 0.0) / 24.0) * (1.0 - pane) * (1.0 - uNight) * (1.0 - uStorm);
+    #ifdef COURTYARD
+    if (!roof && vDist < 320.) {
+      vec2 yard = surrounding(vPos.xz + n.xz*3.);
+      float low = exp(-max(over,0.)*.115)*(1.-smoothstep(180.,320.,vDist));
+      lit *= 1.-low*dot(yard,vec2(.46,.30));
+      lit += low * paint * uBeam * (vec3(.16,.115,.077)*yard.r + vec3(.07,.17,.043)*yard.g)
+        * (1.-pane)*(1.-uNight)*(1.-uStorm);
+    }
+    #endif
     // Street lamps wash the lowest floors.
     if (!roof) lit += paint * vec3(0.55, 0.36, 0.19) * uNight * exp(-max(over, 0.0) / 7.0) * (1.0 - pane);
     // Floodlights on the crowns of some tall towers.
@@ -701,6 +731,20 @@ export const terrainFragment = /* glsl */ `
   #ifdef CLOSE
   uniform sampler2D uPaintClose; uniform vec3 uWalkColor;
   #endif
+  ${yardLight}
+  #ifdef COURTYARD
+  uniform float uClock;
+  float grain(vec2 p) {
+    vec3 q = fract(p.xyx * vec3(.1031,.11369,.13787));
+    q += dot(q,q.yzx+19.19);
+    return fract((q.x+q.y)*q.z);
+  }
+  float fleck(vec2 p) {
+    vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+    return mix(mix(grain(i),grain(i+vec2(1,0)),f.x),
+               mix(grain(i+vec2(0,1)),grain(i+1.),f.x),f.y);
+  }
+  #endif
   uniform sampler2D uPaint; uniform vec3 uWaterColor; uniform vec3 uRoadColor; uniform float uHalf; uniform float uStorm;
   ${rained}
   varying vec3 vPos; varying vec3 vNormal2; varying float vDist;
@@ -838,6 +882,27 @@ export const terrainFragment = /* glsl */ `
     c = mix(c, vec3(0.13, 0.16, 0.24), uDark * (1.0 - uStorm * 0.8) * (1.0 - reached(vPos, n))) * uGround;
     float street = 1.0 - smoothstep(0.015, 0.05, distance(plain.rgb, uRoadColor));
     c = mix(mirrored(c, vPos, vDist), rained(c, street, n.y, vPos, vDist), dry);
+    #ifdef COURTYARD
+    if (vDist < 650.) {
+      vec2 p = vPos.xz, cover = surrounding(p);
+      float nearGround = 1.-smoothstep(320.,650.,vDist);
+      float lawn = smoothstep(.012,.105,plain.g-plain.r);
+      float variation = (fleck(p*.18)-.5)*.29+(fleck(p*1.3)-.5)*.16+(fleck(p*.04)-.5)*.25;
+      vec3 soil = mix(vec3(1.),vec3(1.14,.93,.90),lawn);
+      c *= mix(vec3(1.),soil*(1.+variation*(.49+.51*lawn)),nearGround*dry*(1.-street)*(1.-uSnow));
+      c *= 1.-nearGround*dry*dot(cover,vec2(.59,.42));
+      if (dry < 1.) {
+        vec3 ray = normalize(vPos-cameraPosition);
+        float wave = fleck(p*vec2(.64,3.)+uClock*.31)-.5;
+        vec2 dir = ray.xz + vec2(.04,.11)*wave;
+        vec2 shore = max(surrounding(p+dir*7.),max(surrounding(p+dir*16.),surrounding(p+dir*28.)));
+        vec3 sky = airAt(normalize(vec3(dir.x,abs(ray.y)+wave*.09,dir.y)));
+        float fresnel = pow(1.-abs(ray.y),3.);
+        vec3 reflection = sky*(1.-dot(shore,vec2(.7,.8)));
+        c = mix(c*vec3(.78,1.04,.93),reflection,(1.-dry)*nearGround*(.16+.46*fresnel+.13*wave));
+      }
+    }
+    #endif
     #ifndef COUNTRY
     c += street * uNight * vec3(0.30, 0.17, 0.07);
     #endif
@@ -1158,6 +1223,14 @@ export const treeLight = /* glsl */ `
       #endif
     }
     vec3 c = (vLeaf > 0.5 ? green * (1.0 + close * (clump - 0.5) * 0.75) : bark) * tint;
+    #ifdef COURTYARD
+    if (vLeaf > .5) {
+      float tip = smoothstep(.38,.99,vUp);
+      c *= mix(vec3(.65,.78,.76),vec3(1.21,1.16,.97),tip);
+      c *= mix(vec3(.89,1.,1.07),vec3(1.13,1.02,.83),vSeed);
+      c += vec3(.12,.12,.033)*tip*max(dot(normalize(vNormal2),uSun),0.)*clump;
+    }
+    #endif
     if (bloom > 0.0 && vLeaf > 0.5) {
       // Kanzan is pink, and the others are nearly white. Buds and shade between the flowers are deeper than the petals.
       bool pink = is(16.0);
@@ -1368,6 +1441,7 @@ export const streetFragment = /* glsl */ `
   ${fog}
   ${photo}
   ${sunlight}
+  ${yardLight}
   uniform float uWalk; uniform float uStorm;
   #ifdef LOCAL_PAVING
   uniform sampler2D uAggregate;
@@ -1452,6 +1526,13 @@ export const streetFragment = /* glsl */ `
       float dust = (1.0-smoothstep(.04,.64,gutter))*clear;
       c = mix(vec3(.265,.271,.278),vec3(.47,.435,.38),dust*.62);
       c *= 1.0 + .43*chips + .15*mottling + .12*(soft(vPos.xz*.11)-.5) - .115*rubber;
+      #ifdef COURTYARD
+      // Mid-sized aggregate and uneven wheel polishing remain visible at grazing angles.
+      float grit = texture2D(uAggregate,mat2(.6,-.8,.8,.6)*vPos.xz/27.).r-.5;
+      float wear = soft(vec2(across*1.6,along*.13));
+      c *= 1.+.39*grit+.12*(wear-.5)-rubber*.09*wear;
+      c += vec3(.049,.042,.033)*dust*(.5+wear);
+      #endif
       worn = clamp(.82+.36*chips+.2*mottling,.42,.98);
       #ifdef LOCAL_LANES
       if (vLanes >= 1.5 && half_ >= 3.0) {
@@ -1486,6 +1567,9 @@ export const streetFragment = /* glsl */ `
     // Lamplight pools on the street after dark.
     c = c * uGround + c * uNight * vec3(0.62, 0.42, 0.22) * (0.6 + 0.4 * cos(along * 0.2417));
     if (rain > 0.01) c = mirror(c, water, across, along, half_);
+    #ifdef COURTYARD
+    c *= 1.-dot(surrounding(vPos.xz),vec2(.34,.35));
+    #endif
     gl_FragColor = vec4(haze(c, vDist, vPos), 1.0 - smoothstep(210.0, 270.0, vDist));
   }
 `;

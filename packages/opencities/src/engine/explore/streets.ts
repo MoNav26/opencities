@@ -19,13 +19,14 @@ export function streetsOf(scene: THREE.Scene, roads: Road[], green: number[][], 
   // Independent of the road count and repeatable on return visits.
   let chips: THREE.DataTexture | undefined;
   if (skin.defines.LOCAL_PAVING) {
-    const pixels = new Uint8Array(256 * 256);
+    const side = skin.defines.COURTYARD ? 512 : 256;
+    const pixels = new Uint8Array(side * side);
     let seed = 72631;
     for (let i = 0; i < pixels.length; i++) {
       seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
       pixels[i] = seed >>> 24;
     }
-    chips = new THREE.DataTexture(pixels, 256, 256, THREE.RedFormat);
+    chips = new THREE.DataTexture(pixels, side, side, THREE.RedFormat);
     chips.wrapS = chips.wrapT = THREE.RepeatWrapping;
     chips.generateMipmaps = true;
     chips.minFilter = THREE.LinearMipmapLinearFilter;
