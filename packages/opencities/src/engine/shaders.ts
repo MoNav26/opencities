@@ -550,6 +550,33 @@ export const buildingFragment = /* glsl */ `
         // Where the hours of real shops are known, this made-up light steps back, so the open ones stand out.
         lamp = (0.3 + 0.6 * hash(vec3(floor(vWall.x * 0.5), seed, 2.0))) * (1.0 - 0.6 * uHours);
       }
+      #if defined(TERRACES) && defined(COURTYARD)
+      if (kind < .5 && tall > 3. && tall < 12. && vDist < 150.) {
+        float detail = 1.-smoothstep(80.,150.,vDist);
+        float variant = hash(vec3(seed,7.,3.));
+        float x = fract(at.x), y = fract(at.y);
+        float front = step(.45,abs(n.z));
+        float entry = front*step(abs(floor(at.x)-floor(variant*2.)),.1);
+        float arch = band(at.x,.045,.955,px.x)*band(at.y,.01,.84,px.y);
+        float door = entry*arch*body*detail*(1.-step(1.,at.y));
+        vec3 timber = mix(vec3(.18,.115,.084),vec3(.31,.20,.12),variant);
+        vec3 metal = mix(vec3(.115,.15,.16),vec3(.25,.26,.24),variant);
+        float boards = band(at.y*15.,.08,.92,px.y*15.);
+        float stile = band(at.x,.48,.52,px.x);
+        vec3 gate = mix(metal,timber,step(.44,variant))*(.63+.49*boards);
+        gate = mix(gate,metal*.53,max(stile,step(.71,y)));
+        gate += vec3(.42,.32,.16)*band(at.x,.435,.46,px.x)*band(at.y,.32,.46,px.y);
+        paint = mix(paint,gate,door);
+        pane *= 1.-door;
+        float grille = max(band(at.x*9.,.0,.095,px.x*9.),band(at.y*5.,.0,.08,px.y*5.));
+        glass *= 1.-.65*grille*detail;
+        float screen = band(at.x,.11,.89,px.x)*band(at.y,.08,.37,px.y)*step(1.,at.y)*body;
+        float rails = max(band(at.x*14.,.04,.21,px.x*14.),band(at.y,.32,.37,px.y));
+        float balcony = screen*rails*front*detail*step(.27,variant);
+        pane *= 1.-balcony;
+        paint = mix(paint,metal,balcony);
+      }
+      #endif
       // A cap along the top, with its shadow just below.
       float w = fwidth(vWall.y), cap = smoothstep(tall - top - w, tall - top + w, vWall.y);
       paint *= 1.0 + 0.10 * cap;
