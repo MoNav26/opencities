@@ -6,12 +6,30 @@ export const porchUniforms = () => ({
   uPorchDepth: { value: null as THREE.DepthTexture | null },
   uPorchSpace: { value: new THREE.Matrix4() },
   uPorchShade: { value: 0 },
+  uStreetLamps: { value: Array.from({length:8},()=>new THREE.Vector3()) },
+  uStreetCount: { value: 0 },
 });
 
 export const porchLighting = /* glsl */ `
   uniform sampler2D uPorchDepth;
   uniform mat4 uPorchSpace;
   uniform float uPorchShade;
+  uniform vec3 uStreetLamps[8];
+  uniform int uStreetCount;
+  vec3 lampLight(vec3 at, vec3 normal, float night) {
+    if(night<.01 || uStreetCount==0)return vec3(0.);
+    float light=0.;
+    for(int i=0;i<8;i++){
+      if(i>=uStreetCount)break;
+      vec3 delta=uStreetLamps[i]-at;
+      float d2=dot(delta,delta);
+      if(d2>225. || delta.y<0.)continue;
+      vec3 ray=delta*inversesqrt(max(d2,.002));
+      float cone=smoothstep(.25,.88,ray.y);
+      light+=cone*(.18+.82*max(0.,dot(normal,ray)))*(1.-smoothstep(40.,225.,d2))*52./(d2+14.);
+    }
+    return vec3(1.,.76,.47)*light*night;
+  }
   float porchShadow(vec3 at) {
     if (uPorchShade < .001) return 0.;
     vec3 q = (uPorchSpace * vec4(at,1.)).xyz*.5+.5;
@@ -87,6 +105,7 @@ export function porchShadows(meshes:THREE.InstancedMesh[], uniforms:THREE.Shader
     dispose(){
       if(uniforms.uPorchShade){
         uniforms.uPorchShade.value=0;
+        if(uniforms.uStreetCount)uniforms.uStreetCount.value=0;
         uniforms.uPorchDepth.value=null;
       }
       target?.dispose();

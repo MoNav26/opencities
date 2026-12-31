@@ -1,4 +1,5 @@
 import { streetscape, type StreetItem } from "./streetscape.ts";
+import type { VergeItem } from "./street-verges.ts";
 import { makeLens } from "./lens.ts";
 import { meaning } from "./gesture.ts";
 import { houseLayer } from "./houses.ts";
@@ -1577,9 +1578,9 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
       aim();
       wake();
     },
-    streetscape(items: StreetItem[], yards: number[][] = [], neighbors: number[][] = []) {
+    streetscape(items: StreetItem[], yards: number[][] = [], neighbors: number[][] = [], verge: number[][] = [], vergeItems: VergeItem[] = []) {
       frontage?.dispose();
-      frontage = streetscape(yards,items, city.scene, city.ground, {...city.light,...city.garden?.uniforms,uStorm:city.skin.uniforms.uStorm},neighbors);
+      frontage = streetscape(yards,items, city.scene, city.ground, {...city.light,...city.garden?.uniforms,uStorm:city.skin.uniforms.uStorm},neighbors,verge,vergeItems);
       wake();
     },
     miniature(enabled: boolean) { miniature = enabled && !!lens; wake(); return miniature; },

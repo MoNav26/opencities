@@ -132,6 +132,12 @@ function finishes(uniforms: THREE.ShaderMaterial["uniforms"]) {
         vec3 c = color * uGround * (.68+.16*n.y+.42*lit) * surface.y * occlusion;
         float shadow=porchShadow(world+n*.03);
         c *= 1.-vec3(.43,.39,.32)*shadow;
+        c += color*lampLight(world,n,uNight)*surface.y*.62;
+        if(kind==9.){
+          // Leave some upstairs windows dark as daylight falls.
+          float room=hash(floor(world.xz*.31)+floor(world.y*.3));
+          c+=vec3(.76,.475,.198)*uNight*mix(.012,.38,smoothstep(.52,.57,room))*(1.-.57*abs(unit.y));
+        }
         if (abs(kind-6.)<.1) c += uNight*vec3(.99,.76,.38);
         gl_FragColor = vec4(c,1.);
       }`
@@ -141,7 +147,7 @@ function finishes(uniforms: THREE.ShaderMaterial["uniforms"]) {
 export type Pavement = { floor(x:number, base:number, z:number):number };
 
 // Sample the same geometry that is visible under the gate, including raised kerbs.
-export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, uniforms: THREE.ShaderMaterial["uniforms"], neighbors:number[][]=[]) {
+export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, uniforms: THREE.ShaderMaterial["uniforms"], neighbors:number[][]=[], verge:number[][]=[]) {
   let pavement:Pavement|undefined;
   const shader = finishes(uniforms);
   const batch = (shape: THREE.BufferGeometry, capacity: number) => {
@@ -164,7 +170,7 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
   const frame = new THREE.Object3D(), tint = new THREE.Color();
 
   function house(row:number[]) {
-    const [a,b,n,e,h,top] = row, ring=row.slice(8,16);
+    const [a,b,n,e,h,top] = row, ring=row.slice(8,16).concat(row.slice(17));
     // The optional last field is the verified clear depth for a nearby facade.
     const depthLimit=row[16]??5.9;
     const compact=depthLimit<4, scale=compact?1:depthLimit/5.9;
@@ -174,7 +180,7 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
       return v>0 && pavement ? pavement.floor(x,base,z) : base;
     };
     const floor = level(0,0);
-    const roof = ring.reduce((sum,x,i) => i%2 ? sum : sum+ground(x,-ring[i+1])/4, 0) + top-.65-floor;
+    const roof = ring.reduce((sum,x,i) => i%2 ? sum : sum+ground(x,-ring[i+1])*2/ring.length, 0) + top-.65-floor;
     const slab = THREE.MathUtils.clamp(roof/2,2.82,3.65);
     const seed = facadeSeed(a,b);
     const form = (seed>>>9)%6;
@@ -590,7 +596,7 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
   // Bucket the immutable extension once so moving a block never sorts a city.
   const buckets=new Map<string,number[][]>();
   const cell=(n:number)=>Math.floor(n/80);
-  for(const row of neighbors){
+  for(const row of [...neighbors,...verge]){
     const key=cell(row[0])+","+cell(-row[1]);
     const group=buckets.get(key);
     if(group)group.push(row);

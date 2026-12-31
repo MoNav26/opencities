@@ -635,6 +635,7 @@ export const buildingFragment = /* glsl */ `
       float low = exp(-max(over,0.)*.115)*(1.-smoothstep(180.,320.,vDist));
       lit *= 1.-low*dot(yard,vec2(.46,.30));
       lit *= 1.-.35*porchShadow(vPos);
+      lit += paint*lampLight(vPos,n,uNight)*.42;
       lit += low * paint * uBeam * (vec3(.16,.115,.077)*yard.r + vec3(.07,.17,.043)*yard.g)
         * (1.-pane)*(1.-uNight)*(1.-uStorm);
     }
@@ -967,7 +968,10 @@ export const terrainFragment = /* glsl */ `
         c*=1.+light*(.12*sand+.19*(fleck(floor(block)*2.)-.5)-.29*joint-.035)*(1.-uSnow);
       }
       c *= 1.-nearGround*dry*dot(cover,vec2(.59,.42));
-      if(vDist<105.) c *= 1.-vec3(.37,.34,.28)*porchShadow(vPos);
+      if(vDist<105.) {
+        c *= 1.-vec3(.37,.34,.28)*porchShadow(vPos);
+        c += lampLight(vPos,n,uNight)*dry*.33;
+      }
       if (dry < 1.) {
         vec3 ray = normalize(vPos-cameraPosition);
         float wave = fleck(p*vec2(.64,3.)+uClock*.31)-.5;
@@ -1694,7 +1698,10 @@ export const streetFragment = /* glsl */ `
     if (rain > 0.01) c = mirror(c, water, across, along, half_);
     #ifdef COURTYARD
     c *= 1.-dot(surrounding(vPos.xz),vec2(.34,.35));
-    if(vDist<105.) c *= 1.-vec3(.42,.38,.32)*porchShadow(vPos);
+    if(vDist<105.) {
+      c *= 1.-vec3(.42,.38,.32)*porchShadow(vPos);
+      c += lampLight(vPos,vec3(0.,1.,0.),uNight)*(uWalk>.5?.43:.25)*(1.+.26*grain);
+    }
     #endif
     gl_FragColor = vec4(haze(c, vDist, vPos), 1.0 - smoothstep(210.0, 270.0, vDist));
   }

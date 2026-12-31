@@ -1,13 +1,15 @@
 import * as THREE from "three";
 import { verandas, type Pavement } from "./verandas.ts";
 import type { Ground } from "./hills.ts";
+import { streetVerges, type VergeItem } from "./street-verges.ts";
 
 // Metres east and north of the map centre. Only previously checked open-map
 // lines and public benches belong here. These are decorative, never collisions.
 export type StreetItem = ["wall" | "fence" | "bench", number, number, number, number];
 
-export function streetscape(yards: number[][], items: StreetItem[], scene: THREE.Scene, ground: Ground, uniforms: THREE.ShaderMaterial["uniforms"], neighbors:number[][] = []) {
-  const homes = yards.length || neighbors.length ? verandas(yards, scene, ground, uniforms, neighbors) : null;
+export function streetscape(yards: number[][], items: StreetItem[], scene: THREE.Scene, ground: Ground, uniforms: THREE.ShaderMaterial["uniforms"], neighbors:number[][] = [], verge:number[][] = [], vergeItems:VergeItem[] = []) {
+  const roadside = vergeItems.length ? streetVerges(vergeItems,scene,ground,uniforms) : null;
+  const homes = yards.length || neighbors.length || verge.length ? verandas(yards, scene, ground, uniforms, neighbors, verge) : null;
   const material = new THREE.ShaderMaterial({
     uniforms, vertexShader: `
       uniform vec3 uGround, uSun;
@@ -31,6 +33,7 @@ export function streetscape(yards: number[][], items: StreetItem[], scene: THREE
   return {
     follow(x: number, z: number, display: boolean, paving?:Pavement) {
       homes?.follow(x, z, display, paving);
+      roadside?.follow(x,z,display,paving);
       mesh.visible = display;
       if (!display || Math.hypot(x-lastX,z-lastZ)<24) return;
       lastX=x; lastZ=z;
@@ -65,6 +68,6 @@ export function streetscape(yards: number[][], items: StreetItem[], scene: THREE
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate=true;
     },
     shade(renderer:THREE.WebGLRenderer){homes?.shade(renderer);},
-    dispose() { homes?.dispose(); scene.remove(mesh); mesh.dispose(); mesh.geometry.dispose(); material.dispose(); }
+    dispose() { roadside?.dispose(); homes?.dispose(); scene.remove(mesh); mesh.dispose(); mesh.geometry.dispose(); material.dispose(); }
   };
 }
