@@ -3,21 +3,40 @@ import type { Ground } from "./hills.ts";
 
 // Local viewing study. These are interpretations of anonymous footprints,
 // never a building record or a collision surface. All dimensions are metres.
-const Render = 0, Brick = 1, Stone = 2, Wood = 3, Iron = 4, Tile = 5, Light = 6, Leaf = 7, Screen = 8;
+const Render = 0, Brick = 1, Stone = 2, Wood = 3, Iron = 4, Tile = 5, Light = 6, Leaf = 7, Screen = 8, Glass = 9, Slab = 10;
 const ivory = 0xede7da, basalt = 0x494740, iron = 0x303639, clay = 0xa55b42;
+
+// A stable mix of both coordinates avoids runs of identical neighbours on a grid.
+export function facadeSeed(a:number,b:number) {
+  let v = Math.imul(Math.round(a*4),73856093) ^ Math.imul(Math.round(b*4),19349663);
+  v = Math.imul(v^(v>>>16),0x85ebca6b);
+  v = Math.imul(v^(v>>>13),0xc2b2ae35);
+  return (v^(v>>>16))>>>0;
+}
+
+function archHead() {
+  const outline = new THREE.Shape();
+  outline.moveTo(-.5,.5);
+  outline.lineTo(-.5,-.5);
+  outline.absellipse(0,-.5,.5,.71,Math.PI,0,true);
+  outline.lineTo(.5,.5);
+  outline.closePath();
+  return new THREE.ExtrudeGeometry(outline,{depth:1,bevelEnabled:false,curveSegments:10}).translate(0,0,-.5);
+}
 
 function finishes(uniforms: THREE.ShaderMaterial["uniforms"]) {
   return new THREE.ShaderMaterial({
     uniforms,
     vertexShader: /* glsl */ `
       attribute vec3 finish;
-      varying vec3 tint, surface, world, face, local;
+      varying vec3 tint, surface, world, face, local, unit;
       void main() {
         mat3 orient = mat3(instanceMatrix);
         vec3 size = vec3(length(orient[0]),length(orient[1]),length(orient[2]));
         surface = finish;
         tint = instanceColor;
         world = (instanceMatrix * vec4(position,1.)).xyz;
+        unit = position;
         local = position * size;
         face = normalize(orient * (normal / (size*size)));
         gl_Position = projectionMatrix * viewMatrix * vec4(world,1.);
@@ -25,7 +44,7 @@ function finishes(uniforms: THREE.ShaderMaterial["uniforms"]) {
     fragmentShader: /* glsl */ `
       uniform vec3 uGround, uSun;
       uniform float uNight;
-      varying vec3 tint, surface, world, face, local;
+      varying vec3 tint, surface, world, face, local, unit;
       float hash(vec2 p) {
         vec3 q = fract(p.xyx * vec3(.1031,.103,.0973));
         q += dot(q,q.yzx+33.33);
@@ -40,12 +59,35 @@ function finishes(uniforms: THREE.ShaderMaterial["uniforms"]) {
       void main() {
         vec3 n = normalize(face), color = tint;
         vec2 p = abs(n.y) > .65 ? local.xz : vec2(local.x+local.z,local.y);
-        float kind = surface.x, lit = max(dot(n,uSun),0.);
+        bool upright = surface.x > 10.5;
+        float kind = upright ? 3. : surface.x, lit = max(dot(n,uSun),0.);
         float px = max(length(dFdx(p)),length(dFdy(p)));
         float crisp = 1.-smoothstep(.016,.055,px);
         float speck = (grain(p*63.)-.5)*crisp;
-        if (kind < 2.5 || kind > 7.5 || abs(kind-5.) < .1) {
-          color *= 1.+.12*speck+.065*(grain(p*4.)-.5);
+        if (kind > 9.5) {
+          // Honed slab cladding, broken by fine seams and mineral veins.
+          vec2 q = p*vec2(.82,1.8);
+          float strata = grain(p*vec2(1.4,6.)+grain(p*3.)*.53);
+          float vein = smoothstep(.6,.87,strata+speck*.14);
+          vec2 seam = abs(fract(q)-.5);
+          color *= .85+.18*strata+.11*speck+.15*vein+.095*hash(floor(q));
+          color *= 1.-.31*crisp*smoothstep(.49-px,.5,max(seam.x,seam.y));
+        } else if (kind > 8.5) {
+          vec3 view = normalize(cameraPosition-world);
+          vec3 ray = reflect(-view,n);
+          float sky = smoothstep(-.08,.25,ray.y+.08*grain(ray.xz*12.));
+          float curtain = smoothstep(.21,.32,abs(unit.x)+.05*unit.y);
+          float fold = .5+.5*sin(p.x*43.+sin(p.x*15.));
+          color *= .46+.56*sky;
+          color += (.032+.21*sky)*vec3(.72,.84,1.)*grain(ray.xz*4.+ray.y*3.);
+          color += vec3(.24,.20,.16)*curtain*(.28+.41*fold*crisp);
+          color *= .62+.38*smoothstep(0.,.13,.5-abs(unit.x));
+          color *= 1.-.36*smoothstep(.23,.5,unit.y);
+          color += uNight*vec3(.32,.19,.065)*(.35+curtain);
+        } else if (kind < 2.5 || kind > 7.5 || abs(kind-5.) < .1) {
+          float runoff = grain(p*vec2(9.,.68)+world.xz*.1);
+          color *= .953+.106*speck+.081*(grain(p*4.)-.5)+.092*runoff;
+          color *= 1.-.23*smoothstep(.30,.5,unit.y)*(1.-runoff);
           if (kind > .5) {
             bool brick = kind < 1.5 || kind > 7.5;
             vec2 block = brick ? vec2(.235,.085) : kind < 2.5 ? vec2(.60,.235) : vec2(.38,.38);
@@ -55,12 +97,14 @@ function finishes(uniforms: THREE.ShaderMaterial["uniforms"]) {
             vec2 gap = (.5-uv)*block;
             float joint = 1.-smoothstep(.001,.006+px,min(gap.x,gap.y));
             color *= 1.+(hash(floor(q))-.5)*(brick?.32:.17);
-            color = mix(color,brick?vec3(.69,.60,.52):color*.58,joint*crisp*.85);
+            color *= 1.+crisp*.2*(fract(q.y)-.5);
+            color = mix(color,brick?vec3(.56,.46,.39):color*.48,joint*crisp*.78);
             if (kind > 7.5 && uv.x < .225 && uv.y < .237) discard;
           }
         } else if (kind < 3.5) {
-          float phase = grain(p*vec2(.82,5.))*4.;
-          color *= 1.+.13*sin(phase+p.y*148.)*crisp+.23*(grain(p*vec2(1.5,38.))-.5);
+          if (upright) p = p.yx;
+          float phase = grain(p*vec2(.82,5.)+world.zz)*5.;
+          color *= 1.+.19*sin(phase+p.y*148.)*crisp+.39*(grain(p*vec2(1.5,38.))-.5);
         } else if (kind < 4.5) {
           color += .11*pow(max(0.,dot(normalize(cameraPosition-world),reflect(-uSun,n))),18.);
         } else if (kind > 6.5) {
@@ -87,10 +131,11 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
     scene.add(mesh);
     return { mesh, finish, capacity };
   };
-  const boxes = batch(new THREE.BoxGeometry(),4096);
+  const boxes = batch(new THREE.BoxGeometry(),7680);
   const rounds = batch(new THREE.CylinderGeometry(.5,.5,1,24),320);
-  const leaves = batch(new THREE.SphereGeometry(.5,6,4),1536);
-  const batches = [boxes,rounds,leaves];
+  const leaves = batch(new THREE.SphereGeometry(.5,6,4),3456);
+  const arches = batch(archHead(),144);
+  const batches = [boxes,rounds,leaves,arches];
   const frame = new THREE.Object3D(), tint = new THREE.Color();
 
   function house([a,b,n,e,h,top,,, ...ring]: number[]) {
@@ -99,12 +144,17 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
     const floor = level(0,0);
     const roof = ring.reduce((sum,x,i) => i%2 ? sum : sum+ground(x,-ring[i+1])/4, 0) + top-.65-floor;
     const slab = THREE.MathUtils.clamp(roof/2,2.82,3.65);
-    const seed = Math.abs(Math.round(a*4)*13+Math.round(b*4)*7);
-    const compact = h<5, screen = compact || seed%3===1, timber = !compact && seed%3===2;
-    const rock = screen ? clay : timber ? 0x82796f : 0xb3a08a;
-    const finish = screen ? Brick : Stone;
+    const seed = facadeSeed(a,b);
+    const form = (seed>>>9)%6;
+    const arcade = form===4, screen = form===1, pergola = form===2;
+    const enclosed = form===0 || form===5;
+    const accent = [0x43484a,0x853e2a,0x706053,0x9a5a40,0xbb996e,0x555755][form];
+    const plaster = [ivory,0xdacfb9,0xc8c1ac,0xe8d6be][(seed>>>5)%4];
+    const metal = [0x2d4845,0x403d39,0x303537,0x372b25][(seed>>>15)%4];
+    const rock = screen ? clay : arcade ? 0xd9c8af : accent;
+    const finish = screen ? Brick : arcade ? Stone : Slab;
     const wood = [0x844c32,0x68422f,0x96603f,0x784327][seed%4];
-    const side = seed%5===1 ? -1 : 1;
+    const side = (seed>>>22)%2 ? 1 : -1;
 
     // Width axis points along the street. Positive depth points outward.
     function part(x:number,z:number,y:number,w:number,d:number,t:number,color:number,kind=Render,shade=1,group=boxes,lean=0,spin=0) {
@@ -119,7 +169,8 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
       const i=group.mesh.count++;
       group.mesh.setMatrixAt(i,frame.matrix);
       group.mesh.setColorAt(i,tint.setHex(color,THREE.LinearSRGBColorSpace));
-      group.finish.setXYZ(i,kind,shade,floor);
+      // Choose the direction once per board, so the grain runs through its centre.
+      group.finish.setXYZ(i,kind===Wood && t>w && t>d ? 11 : kind,shade,floor);
     }
     const pier = 2.12-h;
     const edge = level(0,5.5)-floor;
@@ -128,10 +179,14 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
     const lip = slab+.16;
     const roofLine = Math.max(roof+.44,lip+2.25);
     // The recessed drive, soffit and back door are within the screened forecourt.
-    const drive = (v:number)=>level(pier*side,v)-floor+.048;
+    // Fit the crossfall in local, unmirrored coordinates. The two wheel
+    // tracks can be several centimetres apart in elevation on a hillside.
+    const drive = (u:number,v:number)=>level(pier*side+u,v)-floor;
     for (let i=0;i<15;i++) {
-      const z=.19+.38*i,y=drive(z);
-      part(pier,z,y-.19,3.85,.382,.38,0xafaa9f,Tile,.58+.42*i/14);
+      const z=.19+.38*i, left=drive(-1.925,z), right=drive(1.925,z);
+      const tilt=Math.atan2(right-left,3.85);
+      const y=Math.max((left+right)/2,drive(0,z))+.071;
+      part(pier,z,y-.19,3.85,.382,.38,0xafaa9f,Tile,.58+.42*i/14,boxes,tilt);
     }
     part(pier,.09,slab/2,3.8,.18,slab,basalt,Iron,.46);
     for(let i=0;i<16;i++) part(pier,.193,(i+.5)*slab/16,3.44,.048,slab/16-.018,wood,Wood,.58);
@@ -148,66 +203,192 @@ export function verandas(rows: number[][], scene: THREE.Scene, ground: Ground, u
       part(pier+s*1.96,2.24,lip+.92,.18,4.48,.07,basalt,Iron);
       part(s*(h-.15),2.72,(1.6+far+low)/2,.16,5.43,1.6+far-low,ivory);
     }
-    // Roof shade and balcony. The lattice has real openings in its brick courses.
-    const depth = screen ? 4.55 : timber ? 3.5 : 2.65;
-    part(pier,depth/2,roofLine,4.19,depth,.24,ivory);
-    part(pier,depth/2,roofLine-.15,3.91,depth-.13,.08,wood,Wood,.7);
-    if (screen) {
-      part(pier-1.36,4.24,(lip+roofLine)/2,1.28,.17,roofLine-lip,clay,Screen);
-      part(pier+1.86,4.24,(lip+roofLine)/2,.27,.36,roofLine-lip,ivory);
-    } else {
-      part(pier-1.83,depth-.32,(lip+roofLine)/2,.36,.65,roofLine-lip,rock,finish);
-      for(let i=0;i<5;i++) part(pier-1.55+i*.14,depth-.06,(lip+roofLine)/2,.075,.16,roofLine-lip,wood,Wood);
+    const rise = roofLine-lip, middle = lip+rise/2;
+    const span = 2*h-4.28, bay = 2.07;
+    const dark = 0x182128;
+    function windowBay(u:number,z:number,y:number,w:number,t:number,panes:number) {
+      part(u,z,y,w,.09,t,dark,Iron,.62);
+      part(u,z+.06,y,w-.13,.04,t-.13,[0x344654,0x364346,0x263546,0x343b40][(seed>>>24)%4],Glass);
+      for(let i=1;i<panes;i++)part(u+w*(i/panes-.5),z+.1,y,.046,.076,t,iron,Iron);
+      part(u,z+.1,y+t*.24,w,.055,.042,iron,Iron);
+      part(u,z+.12,y-t/2,w+.12,.28,.082,basalt,Slab);
     }
-    for(const y of [.1,1.03])part(pier,4.43,lip+y,4.05,.093,.075,iron,Iron);
-    if (timber) {
-      for(let i=0;i<6;i++)part(pier,4.43,lip+.18+i*.14,3.85,.062,.097,wood,Wood);
+    function arcadeRow(u:number,z:number,w:number,count:number) {
+      const step = (w-.28)/count, crown = Math.min(.91,step*.42);
+      for(let i=0;i<=count;i++){
+        const x = u+(i-count/2)*step;
+        part(x,z,middle,.24,.31,rise,plaster);
+        for(const y of [lip+.17,roofLine-crown]) {
+          part(x,z,y,.34,.4,.14,ivory);
+          part(x,z,y+.096,.39,.45,.055,rock,Stone);
+        }
+        if(i<count)part(x+step/2,z,roofLine-crown/2,step-.22,.31,crown,plaster,Render,1,arches);
+      }
+    }
+    // Move the glazing behind deep reveals. The original footprint remains intact.
+    const push = [1.44,.67,.48,1.82,.35,1.25][form];
+    part(bay,.14,slab/2,span,.28,slab,plaster,Render,.71);
+    windowBay(bay,.33,slab*.58,span*.73,slab*.59,Math.round(span/1.5));
+    part(bay,push/2,middle,span,push,rise,arcade?0x947962:plaster,Render,.78);
+    const bays = arcade ? Math.max(2,Math.round(span/2.6)) : screen || form===5 ? 2 : 1;
+    const baySize = span/bays;
+    for(let i=0;i<bays;i++) {
+      const u = bay+(i+.5-bays/2)*baySize;
+      const tall = (form===3?.43:arcade?.76:.66)*rise;
+      windowBay(u,push+.05,middle,baySize*(bays===1?.78:.69),tall,Math.ceil(baySize/1.55));
+      if(screen || form===5) {
+        const fins = Math.min(6,Math.floor(baySize/.44));
+        for(let j=0;j<fins;j++)part(u-baySize*.42+j*.135,push+.31,middle,.071,.32,rise,
+          screen?clay:wood,screen?Brick:Wood);
+      }
+    }
+    const shade = arcade?1.67:push+(pergola?.99:.62);
+    part(bay,shade/2,slab,span+.05,shade,.3,arcade?plaster:rock,finish);
+    part(bay,shade/2,roofLine,span+.09,shade,.22,plaster);
+    part(bay,shade-.17,roofLine-.18,span,.32,.124,wood,Wood,.66);
+    if(arcade) {
+      arcadeRow(bay,shade-.22,span,bays);
+      part(bay,shade-.21,lip+.36,span,.24,.72,plaster);
+      part(bay,shade-.21,lip+.75,span,.31,.085,rock,Stone);
+      part(bay,shade-.19,roofLine+.24,span+.11,.49,.29,rock,Stone);
     } else {
-      for(let i=0;i<23;i++)part(pier-1.91+i*.173,4.43,lip+.56,.036,.045,.91,iron,Iron);
+      const tower = form===3 || form===5;
+      const w = tower ? span*.22 : .31, height = rise+(tower?.86:.27);
+      part(bay+span/2-w/2,push+.3,lip+height/2,w,.57,height,rock,finish);
+      if(tower)for(let i=0;i<3;i++)part(bay+span/2-w*.5+(i-1)*.147,push+.6,middle,.055,.041,rise*.7,iron,Iron);
+      if(screen)part(bay,shade-.12,roofLine+.29,span,.22,.42,clay,Screen);
+      if(form===3)part(bay,shade-.1,lip+.32,span,.22,.69,clay,Brick);
+    }
+
+    // A covered room, open terrace, screened balcony or colonnade over the drive.
+    const depth = pergola ? 1.27 : form===3 ? 2.15 : 4.57;
+    part(pier,depth/2,roofLine,4.19,depth,.28,plaster);
+    part(pier,depth/2,roofLine-.18,3.91,depth-.13,.08,wood,Wood,.7);
+    if(enclosed){
+      const z = form===5 ? 2.89 : 3.83;
+      part(pier,z/2,middle,4.02,z,rise,rock,Slab,.72);
+      windowBay(pier,z+.05,middle,3.65,rise*.81,3);
+      for(const s of [-1,1])part(pier+s*1.91,4.12,middle,.32,.91,rise,plaster);
+      if(form===5)for(let i=0;i<8;i++)part(pier-1.61+i*.16,4.13,middle,.09,.56,rise,wood,Wood);
+    } else {
+      windowBay(pier,.12,middle,3.49,rise*.83,3);
+      if(arcade)arcadeRow(pier,4.19,4.07,2);
+      if(screen) {
+        part(pier-1.21,4.24,middle,1.57,.21,rise,clay,Screen);
+        part(pier+1.86,4.24,middle,.27,.36,rise,clay,Brick);
+        part(pier-1.92,2.15,middle,.22,4.26,rise,clay,Brick);
+      }
+      if(pergola){
+        for(const s of [-1,1])part(pier+s*1.87,4.16,middle,.18,.21,rise,metal,Iron);
+        part(pier,4.17,roofLine,4.16,.24,.26,metal,Iron);
+        for(let i=0;i<11;i++)part(pier-1.93+i*.386,2.9,roofLine+.18,.145,3.49,.21,wood,Wood);
+      }
+    }
+    if(enclosed || form===3) {
+      part(pier,4.43,lip+.42,4.07,.21,.86,form===3?clay:plaster,form===3?Brick:Render);
+      part(pier,4.43,lip+.89,4.11,.25,.07,metal,Iron);
+    } else {
+      for(const y of [.11,.94,1.03])part(pier,4.43,lip+y,4.05,.093,.061,metal,Iron);
+      if(pergola){
+        for(let i=0;i<5;i++)part(pier,4.43,lip+.2+i*.15,3.85,.062,.094,wood,Wood);
+      }else{
+        for(let i=0;i<23;i++)part(pier-1.91+i*.173,4.43,lip+.56,.036,.045,.91,metal,Iron);
+      }
     }
 
     // Front boundary, pedestrian gate and a sheltered entrance.
-    const width=2*h-5.91, center=1.29, front=edge+1.71, door=h-.97;
-    part(center,5.4,(front+low)/2,width,.24,front-low,rock,finish);
+    const width=2*h-5.91, center=1.29, front=edge+1.39+.15*((seed>>>18)%4), door=h-.97;
+    const gate = (seed>>>11)%4;
+    const patterned = screen || pergola;
+    part(center,5.4,(front+low)/2,width,.24,front-low,patterned?rock:plaster,patterned?finish:Render);
+    if(arcade || form===5) {
+      const panels = Math.ceil(width/2.3);
+      for(let i=0;i<panels;i++){
+        const x=center+width*((i+.5)/panels-.5);
+        part(x,5.55,(front+edge)/2+.11,width/panels-.18,.09,front-edge-.62,rock,finish);
+        part(x,5.606,(front+edge)/2+.11,width/panels-.32,.045,front-edge-.78,plaster);
+      }
+    } else if(form===0 || form===3) {
+      part(center,5.54,front-.38,width,.12,.52,rock,finish);
+      for(let i=0;i<3;i++)part(center,5.62,front-.29+i*.078,width,.044,.027,metal,Iron);
+    }
     part(center,5.4,front+.047,width+.14,.34,.105,ivory);
     part(center,5.53,edge+.14,width,.065,.34,basalt,Stone);
     const gateBase=level(door*side,5.44)-floor;
+    const gateRise=Math.max(1.99,far+2.04-gateBase);
     for(const u of [-h+.24,4.06-h,h-1.71,h-.24]){
       const bottom=level(u*side,5.42)-floor-.35;
       const high=far+2.14;
-      part(u,5.43,(bottom+high)/2,.36,.42,high-bottom,ivory);
+      part(u,5.43,(bottom+high)/2,.36,.42,high-bottom,arcade || form===0?rock:plaster,arcade || form===0?finish:Render);
       part(u,5.43,high+.05,.42,.485,.11,basalt,Stone);
       part(u,5.655,high-.47,.14,.08,.35,iron,Iron);
       part(u,5.704,high-.47,.102,.025,.205,0xffdfa3,Light);
     }
-    part(door,5.365,gateBase+1.03,1.14,.13,1.99,iron,Iron);
-    for(let j=0;j<13;j++)part(door,5.45,gateBase+.15+j*.145,1.04,.08,.126,wood,Wood);
+    part(door,5.365,gateBase+gateRise/2,1.14,.13,gateRise,iron,Iron);
+    if(gate===1 || gate===3) {
+      for(let j=0;j<8;j++)part(door-.44+.126*j,5.45,gateBase+gateRise/2,.108,.08,gateRise-.13,gate===1?wood:metal,gate===1?Wood:Iron);
+    } else {
+      for(let j=0;j<13;j++)part(door,5.45,gateBase+.15+j*.145,1.04,.08,.126,gate===2?wood:metal,gate===2?Wood:Iron);
+    }
     part(door-.38,5.54,gateBase+1.04,.04,.068,.53,0xb09462,Iron);
     part(door,5.32,far+2.26,1.98,.93,.15,ivory);
     part(door,5.32,far+2.155,1.33,.84,.06,wood,Wood);
-    if (timber || screen) {
-      part(pier,5.34,edge+1.01,3.42,.12,1.9,iron,Iron);
+    if(gate!==2) {
       for(const s of [-1,1]){
-        for(let i=0;i<12;i++)part(pier+s*.85,5.44,edge+.16+i*.151,1.54,.06,.132,wood,Wood);
-        part(pier+s*.115,5.51,edge+1.04,.04,.105,.52,0xb09462,Iron);
+        const x=pier+s*.85;
+        part(x,5.34,edge+.83,1.69,.12,1.6,0x141a19,Iron);
+        if(gate===0) {
+          for(let i=0;i<11;i++)part(x,5.44,edge+.14+i*.134,1.56,.06,.109,metal,Iron);
+        } else {
+          for(let i=0;i<10;i++)part(x-.70+i*.155,5.44,edge+.84,.128,.075,1.43,gate===1?wood:metal,gate===1?Wood:Iron);
+        }
+        for(const y of [.11,1.59,1.98])part(x,5.48,edge+y,1.68,.094,.077,iron,Iron);
+        for(let i=0;i<13;i++)part(x-.78+i*.13,5.44,edge+1.78,.036,.052,.41,metal,Iron);
+        if(gate===3)for(const y of [.37,1.31])part(x,5.5,edge+y,1.65,.06,.058,0x877451,Iron);
+        part(pier+s*.115,5.56,edge+1.04,.04,.105,.52,0xb09462,Iron);
       }
-      part(pier,5.4,edge+1.98,3.41,.21,.058,basalt,Iron);
     } else {
       // Roll the gate back to leave the covered bay visible.
       part(pier-1.39,5.43,edge+.93,.56,.14,1.86,iron,Iron);
       for(let i=0;i<12;i++)part(pier-1.39,5.515,edge+.11+i*.146,.48,.05,.12,wood,Wood);
     }
-    // Low planting trough within the verified clear strip.
-    const planter=width*.68;
-    part(center,5.69,edge+.195,planter,.36,.47,0x6b6056,Stone);
-    part(center,5.69,edge+.43,planter-.09,.31,.032,0x3d3622);
-    for(let j=0;j<4;j++){
-      const u=center+planter*((j+.5)/4-.5);
-      for(let i=0;i<7;i++) {
-        const phase=i*2.4+j, height=.31+.23*Math.sin(phase+seed)**2;
-        part(u+.115*Math.cos(phase),5.68+.056*Math.sin(phase),edge+.44+height*.3,
-          .126,.059,height,[0x506332,0x829049,0x5c7433][(i+j)%3],Leaf,1,leaves,.23+i*.16,phase);
+    // Intercom, service panel and a downpipe tucked against the porch.
+    const box = center+width/2-.47;
+    part(box,5.66,edge+1.16,.34,.14,.43,0x696f69,Iron);
+    part(box,5.74,edge+1.22,.215,.021,.13,dark,Glass);
+    for(let j=0;j<4;j++)part(box,5.74,edge+1.1-j*.024,.215,.021,.015,iron,Iron);
+    part(box,5.64,edge+.52,.041,.04,.94,basalt,Iron);
+    const pipe = pier+2.04;
+    part(pipe,3.97,(slab+low)/2,.082,.082,slab-low,0x878780,Iron);
+    for(const y of [.52,2.35])part(pipe,3.97,y,.1,.114,.067,iron,Iron);
+    function shrub(u:number,z:number,y:number,size:number,j:number) {
+      const flower = (seed>>>16)%3;
+      for(let i=0;i<12;i++){
+        const phase = i*2.4+j*1.7+seed%19, t = size*(.36+.57*Math.sin(phase+seed)**2);
+        const x=u+.14*Math.cos(phase), v=z+.08*Math.sin(phase);
+        part(x,v,y+t*.34,.149,.089,t,[0x40572a,0x738341,0x53652b][(i+j)%3],Leaf,1,leaves,.19+i*.073,phase);
+        if(i%3===0 && flower!==0)part(x,v+.04,y+t*.71,.079,.068,.083,flower===1?0xb32a57:0xe98141,Leaf,1,leaves);
       }
+    }
+    const planter=width*(gate===2?.52:.67);
+    const pots=seed%2===0;
+    if(!pots) {
+      part(center-.15,5.69,edge+.195,planter,.36,.47,rock,finish);
+      part(center-.15,5.69,edge+.43,planter-.09,.31,.032,0x3d3622);
+    }
+    const count=pots?2:Math.ceil(planter/.93);
+    for(let j=0;j<count;j++){
+      const u=center-.15+planter*((j+.5)/count-.5);
+      const base=pots?level(u*side,5.69)-floor:edge;
+      if(pots) {
+        part(u,5.69,base+.21,.39,.38,.47,clay);
+        part(u,5.69,base+.43,.44,.41,.087,0xc37653);
+      }
+      shrub(u,5.68,base+.44,.63+((seed>>>j)%7)*.117,j);
+    }
+    if(!enclosed){
+      part(pier+.72,4.12,lip+.25,1.74,.37,.48,clay);
+      for(let j=0;j<3;j++)shrub(pier+.15+.57*j,4.14,lip+.49,.88,j);
     }
     // Moulded tank on the deck, with sealed lid, ring ribs and supply pipe.
     const tank=seed%3===0?0x343f46:0x495661;

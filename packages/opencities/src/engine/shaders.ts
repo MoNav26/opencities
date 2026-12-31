@@ -569,10 +569,28 @@ export const buildingFragment = /* glsl */ `
         paint = mix(paint,gate,door);
         pane *= 1.-door;
         float grille = max(band(at.x*9.,.0,.095,px.x*9.),band(at.y*5.,.0,.08,px.y*5.));
-        glass *= 1.-.65*grille*detail;
+        glass *= 1.-mix(.22,.64,step(.56,variant))*grille*detail;
+        // Quieter neighbouring elevations, with different sill heights and cladding.
+        float wallMask = body*detail*(1.-door);
+        float trimLine = band(at.y,.78,.87,px.y);
+        if (variant < .32) {
+          vec2 course = vWall.xy/vec2(.235,.085);
+          course.x += .5*mod(floor(course.y),2.);
+          vec2 joint = abs(fract(course)-.5);
+          float mortar = smoothstep(.42,.5,max(joint.x,joint.y))*(1.-smoothstep(18.,42.,vDist));
+          vec3 brick = mix(vec3(.49,.245,.16),vec3(.7,.55,.41),mortar);
+          paint = mix(paint,brick,.82*wallMask*(1.-trimLine));
+        } else if(variant < .68) {
+          pane *= 1.-wallMask*(1.-band(at.y,.32,.79,px.y));
+          paint = mix(paint,vec3(.84,.81,.735),wallMask*.73);
+          paint = mix(paint,timber,wallMask*trimLine*.75);
+        } else {
+          paint = mix(paint,vec3(.59,.555,.5),.51*wallMask);
+          pane *= 1.-wallMask*band(at.x,.66,.98,px.x);
+        }
         float screen = band(at.x,.11,.89,px.x)*band(at.y,.08,.37,px.y)*step(1.,at.y)*body;
         float rails = max(band(at.x*14.,.04,.21,px.x*14.),band(at.y,.32,.37,px.y));
-        float balcony = screen*rails*front*detail*step(.27,variant);
+        float balcony = screen*rails*front*detail*step(.81,variant);
         pane *= 1.-balcony;
         paint = mix(paint,metal,balcony);
       }

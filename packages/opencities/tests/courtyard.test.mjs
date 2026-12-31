@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Scene } from "three";
 import { size, spread } from "../src/engine/courtyard.mjs";
+import { facadeSeed, verandas } from "../src/engine/verandas.ts";
 import { streetscape } from "../src/engine/streetscape.ts";
 
 test("courtyard filter preserves density and keeps channels independent", () => {
@@ -50,6 +51,57 @@ test("verandas stay close to the selected side of the street and clean up all ba
   assert.ok(scene.children.every(mesh=>!mesh.visible));
   layer.dispose();
   assert.equal(scene.children.length,0);
+});
+
+test("fronts vary on a regular street, repeat on return and fit the nearest 24 sites", () => {
+  const scene = new Scene();
+  const forms = new Set(), gates = new Set(), layouts = new Set();
+  for(let i=0;i<72;i++) {
+    const x = i*13, seed = facadeSeed(x,17);
+    const row = [x,17,0,1,6.6,7,x,30,x-7,17,x+7,17,x+7,5,x-7,5];
+    const single = verandas([row],scene,()=>0,{});
+    single.follow(x,-17,true);
+    const counts = scene.children.map(mesh=>mesh.count);
+    const initial = scene.children[0].instanceMatrix.array.slice(0,16*counts[0]);
+    assert.ok(initial.every(Number.isFinite));
+    single.follow(x+110,-17,true);
+    single.follow(x,-17,true);
+    assert.deepEqual(scene.children[0].instanceMatrix.array.slice(0,initial.length),initial);
+    single.dispose();
+    const form = (seed>>>9)%6;
+    forms.add(form);
+    gates.add((seed>>>11)%4);
+    layouts.add(counts.join(","));
+    assert.equal(counts[3]>0,form===4);
+    // Repeat one design to expose any silent batch truncation.
+    const dense = verandas(Array(24).fill(row),scene,()=>0,{});
+    dense.follow(x,-17,true);
+    assert.deepEqual(scene.children.map(mesh=>mesh.count),counts.map(n=>n*24));
+    dense.dispose();
+  }
+  assert.equal(forms.size,6);
+  assert.equal(gates.size,4);
+  assert.ok(layouts.size>12);
+  assert.equal(scene.children.length,0);
+});
+
+test("driveway tiles follow the crossfall on either side of a road", () => {
+  for(const direction of [-1,1]) {
+    const scene = new Scene();
+    const row = [0,0,0,direction,5,7,0,15,-6,0,6,0,6,-12,-6,-12];
+    const ground = (x,z)=>.09*x-.03*z;
+    const layer = verandas([row],scene,ground,{});
+    layer.follow(0,0,true);
+    const tiles = scene.children[0].instanceMatrix.array;
+    for(let offset=0;offset<15*16;offset+=16){
+      for(const x of [-.5,.5]) {
+        const top = [0,1,2].map(i=>tiles[offset+12+i]+tiles[offset+i]*x+tiles[offset+4+i]*.5);
+        const clearance = top[1]-ground(top[0],top[2]);
+        assert.ok(clearance>0 && clearance<.1);
+      }
+    }
+    layer.dispose();
+  }
 });
 
 test("mapped street pieces follow the camera and leave the scene on disposal", () => {
