@@ -561,7 +561,7 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     wake();
   };
   /** What a click on something does: a stop of the tour can start a flight there, and anything else opens its page. */
-  const choose = (id: string | null) => { const stop = id && marks.find((m) => m.id === id || m.also?.includes(id)); if (!stop || !onStop?.(stop)) select(id, !person, true); };
+  const choose = (id: string | null) => { const stop = id && marks.find((m) => m.id === id || m.also?.includes(id)); if (!stop || !onStop?.(stop)) select(id, !person && !street, true); };
   let marks: Landmark[] = [], seenMarks = new Set<string>(), aimed: string | null = null;
   const pins = new Map<string, Tag>();
   /** Puts a pin over each stop of the tour. A peak or a waterfall already has its name on the map, so its number joins that. */
@@ -615,7 +615,19 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     }
   };
 
+  // Street inspections pivot about the observer. Map zoom normally moves
+  // the camera, which would take a visitor off the road or inside a wall.
+  let street: { x: number; z: number; distance: number; zoom: number } | null = null;
   const limit = () => {
+    if (street && !person && !vehicle?.frame) {
+      goal.rise = THREE.MathUtils.clamp(goal.rise, -1.15, .8);
+      if (goal.distance !== street.distance) {
+        street.zoom = THREE.MathUtils.clamp(street.zoom * goal.distance / street.distance, .48, 1.28);
+        goal.distance = street.distance;
+        projection();
+      }
+      return;
+    }
     goal.rise = Math.min(1.45, Math.max(0.07, goal.rise));
     goal.distance = Math.min(place.reach * 1.9, Math.max(NEAREST, goal.distance));
     // The map is a square, so its corners can be visited too.
@@ -639,6 +651,19 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
   let width = 1, height = 1, frame = 0, before = 0, visible = true;
   /** Someone wears a headset. It has its own pictures and its own clock, so the page's wait until `worn` ends. */
   let headset: Awaited<ReturnType<typeof wear>> | null = null, worn: XRSession | null = null;
+  const projection = () => {
+    const walking = person || vehicle?.frame;
+    const fov = camera.aspect < .8 ? 78 : 61;
+    camera.fov = walking ? (camera.aspect < .8 ? 68 : 55) : street ? Math.min(90, fov * street.zoom) : fovFor(width, height);
+    if (walking || street) camera.clearViewOffset();
+    else camera.setViewOffset(width, height, 0, -height * .1, width, height);
+    city.scale.value = (height * renderer.getPixelRatio()) / (2 * Math.tan(camera.fov * Math.PI / 360));
+  };
+  const exitStreet = () => {
+    if (!street) return;
+    street = null;
+    projection();
+  };
   const resize = () => {
     if (worn) return;
     width = Math.max(1, box.clientWidth);
@@ -647,9 +672,7 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     renderer.setPixelRatio(ratio);
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
-    camera.fov = person || vehicle?.frame ? (camera.aspect < 0.8 ? 68 : 55) : fovFor(width, height);
-    if (person || vehicle?.frame) camera.clearViewOffset(); else camera.setViewOffset(width, height, 0, -height * 0.1, width, height);
-    city.scale.value = (height * ratio) / (2 * Math.tan((camera.fov * Math.PI) / 360));
+    projection();
   };
   /** The ground's height around a spot, averaged so the view glides over hills instead of bouncing. */
   const level = (x: number, z: number, wide = 1) => [[0, 0], [250, 0], [-250, 0], [0, 250], [0, -250], [180, 180], [-180, 180], [180, -180], [-180, -180]].reduce((sum, [a, b]) => sum + groundAt(x + a * wide, z + b * wide), 0) / 9;
@@ -657,7 +680,6 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
   let aloft = up;
   /** Someone was shown a landmark, so the view looks at that instead, until they move farther out. */
   let framed: Framed = null;
-  let eyeLevel=false;
   const aim = () => {
     // Between mountains, someone who comes close looks at the spot itself, not at the peaks above it or the slope behind.
     const near = park ? Math.min(1, cam.distance / home.distance) : 1;
@@ -666,8 +688,11 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     camera.position.set(cam.x + Math.sin(cam.angle) * across, look.y + Math.sin(cam.rise) * cam.distance, cam.z + Math.cos(cam.angle) * across);
     // Never inside a hill.
     camera.position.y = Math.max(camera.position.y, groundAt(camera.position.x, camera.position.z) + 25);
-    if (eyeLevel) camera.position.y=groundAt(camera.position.x,camera.position.z)+1.65;
-    camera.near = eyeLevel ? .12 : Math.max(4, cam.distance / 60);
+    if (street) {
+      camera.position.set(street.x, groundAt(street.x, street.z) + 1.65, street.z);
+      look.set(-Math.sin(cam.angle) * across, -Math.sin(cam.rise) * cam.distance, -Math.cos(cam.angle) * across).add(camera.position);
+    }
+    camera.near = street ? .12 : Math.max(4, cam.distance / 60);
     camera.updateProjectionMatrix();
     camera.lookAt(look);
     camera.updateMatrixWorld();
@@ -1140,6 +1165,11 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
   const two = () => { const [a, b] = [...fingers.values()]; return { gap: Math.hypot(a[0] - b[0], a[1] - b[1]), lean: Math.atan2(b[1] - a[1], b[0] - a[0]) }; };
   /** Slides the map with the pointer, so the ground stays under it. */
   const slide = (dx: number, dy: number) => {
+    if (street) {
+      goal.angle += dx * .003;
+      goal.rise -= dy * .003;
+      return;
+    }
     const per = (2 * goal.distance * Math.tan((camera.fov * Math.PI) / 360)) / height, across = -dx * per, along = (-dy * per) / Math.max(0.35, Math.sin(goal.rise));
     goal.x += Math.cos(goal.angle) * across + Math.sin(goal.angle) * along;
     goal.z += -Math.sin(goal.angle) * across + Math.cos(goal.angle) * along;
@@ -1167,8 +1197,8 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
           goal.angle += Math.atan2(Math.sin(twist), Math.cos(twist));
           slide(dx / 2, dy / 2);
           // Zooms toward the fingers. The view is centered a little below the middle of the map.
-          const to = Math.min(place.reach * 1.9, Math.max(NEAREST, was * (a.gap / Math.max(1, b.gap)))), k = 1 - to / was;
-          slide((r.left + r.width / 2 - (now[0][0] + now[1][0]) / 2) * k, (r.top + r.height * 0.6 - (now[0][1] + now[1][1]) / 2) * k);
+          const to = Math.min(place.reach * 1.9, Math.max(street ? 1 : NEAREST, was * (a.gap / Math.max(1, b.gap)))), k = 1 - to / was;
+          if (!street) slide((r.left + r.width / 2 - (now[0][0] + now[1][0]) / 2) * k, (r.top + r.height * 0.6 - (now[0][1] + now[1][1]) / 2) * k);
           goal.distance = to;
         }
       } else if (fingers.size === 1 && doing !== "tilt") {
@@ -1382,12 +1412,12 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     zoom(by: number) { goal.distance *= by; nudge(); },
     turn() { goal.angle += Math.PI / 4; nudge(); },
     tilt() { goal.rise = goal.rise > 0.9 ? home.rise : goal.rise > 0.5 ? 1.3 : 0.7; nudge(); },
-    reset() { eyeLevel=false; focusHeight = undefined; framed = null; Object.assign(goal, home, { angle: home.angle + Math.round((goal.angle - home.angle) / (2 * Math.PI)) * 2 * Math.PI }); nudge(); },
+    reset() { exitStreet(); focusHeight = undefined; framed = null; Object.assign(goal, home, { angle: home.angle + Math.round((goal.angle - home.angle) / (2 * Math.PI)) * 2 * Math.PI }); nudge(); },
     /** Positions the map camera immediately, so other views can follow the same pose. */
     setCamera(pose: CameraPose) {
       if (person || vehicle?.frame || gone()) return;
       const next = viewOf(place, pose);
-      eyeLevel=false;
+      exitStreet();
       focusHeight = pose.height;
       Object.assign(goal, next);
       Object.assign(cam, next);
@@ -1398,6 +1428,7 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     gaze: () => { const to = ({ angle, rise, distance, x, z }: typeof goal) => ({ angle, rise, distance, at: [place.center[0] - z / 111320, place.center[1] + x / (111320 * Math.cos((place.center[0] * Math.PI) / 180))] as [number, number] }); return { cam: to(cam), goal: to(goal), lift: aloft }; },
     /** Goes on from the view of another map, without a jump. */
     adopt(from: Gaze) {
+      exitStreet();
       for (const [mine, theirs] of [[cam, from.cam], [goal, from.goal]] as const) { const [x, y] = flat(theirs.at); Object.assign(mine, { angle: theirs.angle, rise: theirs.rise, distance: theirs.distance, x: x / 2, z: -y / 2 }); }
       aloft = from.lift;
       aim();
@@ -1408,9 +1439,10 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     /** Whether the cities next door that are in view have been drawn. */
     joined: () => next?.settled() ?? true,
     /** Moves the view to a latitude and longitude, from this many meters away. */
-    goTo(at: [lat: number, lon: number], distance = 800) { const [x, y] = flat(at); Object.assign(goal, { x: x / 2, z: -y / 2, distance }); nudge(); },
+    goTo(at: [lat: number, lon: number], distance = 800) { exitStreet(); const [x, y] = flat(at); Object.assign(goal, { x: x / 2, z: -y / 2, distance }); nudge(); },
     /** Moves the view close to a spot and puts a name there, for something without a page such as a shop or a street. */
     point(name: string, at: [lat: number, lon: number], distance = 260) {
+      exitStreet();
       select(null);
       const [e, n] = flat(at), x = e / 2, z = -n / 2, wall = solids().filter((o) => !o.open && apart(o.ring, x, -z) < 8);
       chosen = tagAt(name, new THREE.Vector3(x, Math.max(city.ground(x, z) + 10, ...wall.map((o) => o.high + 6)), z), "#ffffff");
@@ -1468,6 +1500,7 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     },
     /** Moves the view to a stop of the tour and leaves it for people to click. */
     show(stop: Landmark) {
+      exitStreet();
       const s = parkSights[stop.id], at = s?.at ?? stop.at;
       if (!at || person || gone()) return;
       select(null);
@@ -1526,14 +1559,21 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     },
     /** Tints every building by how much is known about it. */
     needsHelp(show: boolean) { city.setHelp(show); next?.setHelp(show); wake(); },
-    /** Moves the sun, or brings out the moon and the city's lights. Places open in the afternoon. */
+    /** Inspect a screened frontage from 1.65 m above its mapped road. */
     streetEye(row: number[]) {
-      const [a,b,,, , ,x,y]=row;
-      const d=Math.hypot(x-a,y-b);
-      Object.assign(cam,{x:a,z:-b,distance:d,angle:Math.atan2(x-a,b-y),rise:0});
-      Object.assign(goal,cam);
-      focusHeight=city.ground(a,-b)+4.3;
-      eyeLevel=true;
+      if (person || vehicle?.frame || gone()) return;
+      const [a, b, , , , , x, y] = row;
+      const d = Math.hypot(x - a, y - b);
+      if (!Number.isFinite(d) || d < 1) return;
+      const lift = groundAt(a, -b) + 3.24 - (groundAt(x, -y) + 1.65);
+      const distance = Math.hypot(d, lift);
+      street = { x, z: -y, distance, zoom: 1 };
+      framed = null;
+      focusHeight = undefined;
+      Object.assign(cam, { x: a, z: -b, distance, angle: Math.atan2(x - a, b - y), rise: -Math.atan2(lift, d) });
+      Object.assign(goal, cam);
+      projection();
+      aim();
       wake();
     },
     streetscape(items: StreetItem[], yards: number[][] = []) {
@@ -1547,6 +1587,7 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
       wake();
       return !!ok;
     },
+    /** Moves the sun, or brings out the moon and the city's lights. Places open in the afternoon. */
     time(t: Time) { city.setTime(t); next?.setTime(t); wake(); },
     weather(w: "rain" | "snow" | null) { city.setWeather(w); next?.setWeather(w); wake(); },
     /** Brings out the cherry blossoms, or puts them away. Null follows the calendar, as when a place opens. */
