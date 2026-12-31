@@ -657,6 +657,7 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
   let aloft = up;
   /** Someone was shown a landmark, so the view looks at that instead, until they move farther out. */
   let framed: Framed = null;
+  let eyeLevel=false;
   const aim = () => {
     // Between mountains, someone who comes close looks at the spot itself, not at the peaks above it or the slope behind.
     const near = park ? Math.min(1, cam.distance / home.distance) : 1;
@@ -665,7 +666,8 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     camera.position.set(cam.x + Math.sin(cam.angle) * across, look.y + Math.sin(cam.rise) * cam.distance, cam.z + Math.cos(cam.angle) * across);
     // Never inside a hill.
     camera.position.y = Math.max(camera.position.y, groundAt(camera.position.x, camera.position.z) + 25);
-    camera.near = Math.max(4, cam.distance / 60);
+    if (eyeLevel) camera.position.y=groundAt(camera.position.x,camera.position.z)+1.65;
+    camera.near = eyeLevel ? .12 : Math.max(4, cam.distance / 60);
     camera.updateProjectionMatrix();
     camera.lookAt(look);
     camera.updateMatrixWorld();
@@ -1380,11 +1382,12 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     zoom(by: number) { goal.distance *= by; nudge(); },
     turn() { goal.angle += Math.PI / 4; nudge(); },
     tilt() { goal.rise = goal.rise > 0.9 ? home.rise : goal.rise > 0.5 ? 1.3 : 0.7; nudge(); },
-    reset() { focusHeight = undefined; framed = null; Object.assign(goal, home, { angle: home.angle + Math.round((goal.angle - home.angle) / (2 * Math.PI)) * 2 * Math.PI }); nudge(); },
+    reset() { eyeLevel=false; focusHeight = undefined; framed = null; Object.assign(goal, home, { angle: home.angle + Math.round((goal.angle - home.angle) / (2 * Math.PI)) * 2 * Math.PI }); nudge(); },
     /** Positions the map camera immediately, so other views can follow the same pose. */
     setCamera(pose: CameraPose) {
       if (person || vehicle?.frame || gone()) return;
       const next = viewOf(place, pose);
+      eyeLevel=false;
       focusHeight = pose.height;
       Object.assign(goal, next);
       Object.assign(cam, next);
@@ -1524,9 +1527,18 @@ async function start(el: HTMLElement, { place: id, base = "https://opencities.de
     /** Tints every building by how much is known about it. */
     needsHelp(show: boolean) { city.setHelp(show); next?.setHelp(show); wake(); },
     /** Moves the sun, or brings out the moon and the city's lights. Places open in the afternoon. */
-    streetscape(items: StreetItem[]) {
+    streetEye(row: number[]) {
+      const [a,b,,, , ,x,y]=row;
+      const d=Math.hypot(x-a,y-b);
+      Object.assign(cam,{x:a,z:-b,distance:d,angle:Math.atan2(x-a,b-y),rise:0});
+      Object.assign(goal,cam);
+      focusHeight=city.ground(a,-b)+4.3;
+      eyeLevel=true;
+      wake();
+    },
+    streetscape(items: StreetItem[], yards: number[][] = []) {
       frontage?.dispose();
-      frontage = streetscape(items, city.scene, city.ground, city.light);
+      frontage = streetscape(yards,items, city.scene, city.ground, city.light);
       wake();
     },
     miniature(enabled: boolean) { miniature = enabled && !!lens; wake(); return miniature; },

@@ -24,7 +24,7 @@ test("mask does not bleed across a row boundary", () => {
 
 test("mapped street pieces follow the camera and leave the scene on disposal", () => {
   const scene=new Scene();
-  const layer=streetscape([["wall",0,0,2,0],["bench",360,0,361.6,0]],scene,()=>1,{});
+  const layer=streetscape([], [["wall",0,0,2,0],["bench",360,0,361.6,0]],scene,()=>1,{});
   layer.follow(0,0,true);
   const mesh=scene.children[0];
   assert.equal(mesh.count,3);
