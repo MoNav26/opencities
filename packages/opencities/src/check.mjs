@@ -1,6 +1,6 @@
 // Checks every place, building and business before a pull request. The same checks run on GitHub.
 import { SORTS } from "./engine/rail-kinds.mjs";
-import { checkWoods } from "./builder/woods.mjs";
+import { checkRegions, checkWoods, regionOf, unnamedIn } from "./builder/woods.mjs";
 import { trianglesOf } from "./engine/heavy.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -10,6 +10,7 @@ import { area, inside, METERS, project } from "./builder/geo.mjs";
 import { KINDS as FURNITURE, mayFill, PAINTS } from "./builder/furniture.mjs";
 import { latin, signPlace, signStyle, twoLines } from "./builder/signs.mjs";
 import { addSites } from "./builder/sites.mjs";
+import { motorLanes } from "./engine/traffic.ts";
 import { airportPaving } from "./builder/pavement.mjs";
 import { OSM, RUNWAYS } from "./builder/airports.mjs";
 import { groundOf } from "./engine/hills.ts";
@@ -682,7 +683,7 @@ export function checkLifts(file, { center, reach }) {
 export function checkRails(rails) {
   const out = [], say = (m) => out.push(m), whole = (v) => Array.isArray(v) && v.every(Number.isInteger), line = (v, least) => whole(v) && v.length % 3 === 0 && v.length >= least * 3, color = (v) => /^#[0-9a-f]{6}$/i.test(v);
   const { period, cars, trains, tracks, platforms = [], roofs = [], masts = [], routes = [], trips = [], viaducts = [] } = rails ?? {};
-  if (!Array.isArray(tracks) || !tracks.every((t) => whole(t) && [0, 1, 2, 3, 4, 5, 6, 7].includes(t[0]) && line(t.slice(1), 2))) return ["tracks must be lists of whole numbers: what kind it is, then east, north and up for each point"];
+  if (!Array.isArray(tracks) || !tracks.every((t) => whole(t) && [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].includes(t[0]) && line(t.slice(1), 2))) return ["tracks must be lists of whole numbers: what kind it is, then east, north and up for each point"];
   const { systems = [], of = [] } = rails, mm = (v) => v === undefined || (Number.isInteger(v) && v >= 300 && v <= 2200), on = (v) => v === undefined || v === true;
   if (!Array.isArray(systems) || !systems.every((s) => typeof s?.kind === "string" && mm(s.gauge) && mm(s.second) && [undefined, "wire", "rail", "rails"].includes(s.power) && on(s.fast) && on(s.rack) && [undefined, "val", ...SORTS.map(([sort]) => sort)].includes(s.sort))) say("systems must be what the map says about the tracks, made with npm run tracks");
   if (!whole(of) || (of.length > 0 && of.length !== tracks.length) || of.some((n) => !systems[n])) say("of needs one of the systems for each track. A script that cuts tracks leaves it out, so run npm run tracks after it");
@@ -1079,6 +1080,7 @@ export function checkPlace(folder) {
   const fine = scene.hills?.fine, cells = (scene.hills?.across ?? 1) ** 2;
   if (fine && !(Number.isInteger(fine.across) && fine.across > 1 && fine.steps?.length === fine.squares?.length * fine.across ** 2 && fine.squares.every((q, i) => Number.isInteger(q) && (q > 0 || (!i && q >= 0))) && fine.squares.reduce((a, b) => a + b, 0) < cells)) say("scene.json", "\"hills.fine\" needs \"across\", its squares in order, and across × across heights for each of them");
   if (scene.oneWay && !["roads", "decks"].every((k) => scene.oneWay[k]?.every((i) => scene[k]?.[i]?.[0] >= BUSY))) say("scene.json", "\"oneWay\" must be places in the lists of \"roads\" and \"decks\". Run \"npm run roads\" again");
+  if (scene.oneWay?.lanes !== undefined) for (const m of motorLanes(scene.roads, scene.oneWay).errors) say("scene.json", m);
   for (const m of checkDrives(scene)) say("scene.json", m);
   for (const m of checkJoins(place, scene)) say("place.json", m);
   if (place.pits) { if (!scene.hills) say("place.json", "has \"pits\", which need a map with hills"); else for (const m of checkPits(place.pits, { center: place.center, reach: scene.reach })) say("place.json", m); }
@@ -1133,6 +1135,14 @@ export function checkPlace(folder) {
   return { bad, over, edits };
 }
 
+/** A word when nearly all of a place's trees have no species, so they all look alike. Only ever advice, so a pull request that was open before passes as it did. */
+export function speciesAdvice(place, bytes, folder) {
+  const { none, all } = unnamedIn(bytes);
+  if (all < 500 || none < all * 0.95) return null;
+  const how = place.woods || regionOf(place) ? `Run npm run woods -- ${folder}` : "Give it the usual trees of its woods, as \"woods\" in place.json, or of its region, in packages/opencities/src/regional-trees.json. See \"Mountains\" in AGENTS.md";
+  return `${none.toLocaleString("en-US")} of its ${all.toLocaleString("en-US")} trees have no species, so they all look alike. ${how}`;
+}
+
 /** The stricter checks for the files a pull request changes in one place, and what is worth a look. */
 export function checkChanges(folder, base, files, author) {
   const bad = [], path = folder.replaceAll("\\", "/"), json = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
@@ -1143,6 +1153,7 @@ export function checkChanges(folder, base, files, author) {
   if (author && !old && ![author, ...OWNERS].some((n) => place.maintainers?.some((m) => m.toLowerCase() === n.toLowerCase()))) bad.push(`place.json: "maintainers" must list ${author}, who opened the pull request, so the contributors page credits them`);
   for (const f of mine) if (/\/(buildings|bridges|businesses|models)\/[^/]+\.json$/.test(f)) { const x = json(f); if (!x) continue; const was = before(base, f); if (citesWiki(x, was)) wiki.push(x.name ?? f); for (const m of checkContribution(x, was, { author, maintainers: place.maintainers })) bad.push(`${f.slice(path.length + 1)}: ${m}`); }
   const cited = wiki.length ? [`Wikipedia or Wikidata is a source for ${wiki.slice(0, 5).join(", ")}${wiki.length > 5 ? ` and ${wiki.length - 5} more` : ""}. That is fine, but if you know a better page, such as the building's own site, link that instead`] : [];
+  if (mine.includes(`${path}/trees.bin`)) { const m = speciesAdvice(place, readFileSync(join(folder, "trees.bin")), path); if (m) cited.push(m); }
   const list = (kind) => (existsSync(join(folder, kind)) ? readdirSync(join(folder, kind)).filter((f) => f.endsWith(".json")).map((f) => json(join(folder, kind, f))).filter(Boolean) : []);
   const bridges = mine.some((f) => /\/(scene\.json|(bridges|buildings)\/[^/]+\.json)$/.test(f)) ? list("bridges").filter((b) => b.ends?.length === 2) : [], full = mine.some((f) => /\/(place|scene|facts)\.json$/.test(f)), scene = full || bridges.length ? json(join(folder, "scene.json")) : null;
   const across = bridges.length ? blockedRoads(scene, bridges, place.center, list("buildings")) : [];
@@ -1201,6 +1212,7 @@ export async function check(target) {
     for (const m of checkOtherStyles(left.size ? placeFolders() : [], touched, left, Object.keys(STYLES))) { console.log(`${strict ? "✗" : "!"} ${m}`); note(strict ? "error" : "warning", m); if (strict) ok = false; }
   }
   for (const m of checkPlants()) { console.log(`✗ ${m}`); note("error", m); ok = false; }
+  for (const m of checkRegions()) { console.log(`✗ ${m}`); note("error", m); ok = false; }
   const lacking = new Map();
   await inOrder(folders, { base, files, touched: !!touched }, checkOne, ({ said, due, ok: fine }) => {
     for (const id of due) lacking.set(id, (lacking.get(id) ?? 0) + 1);
