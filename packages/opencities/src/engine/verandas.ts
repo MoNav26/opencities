@@ -31,13 +31,16 @@ function finishes(uniforms: THREE.ShaderMaterial["uniforms"]) {
     uniforms,
     vertexShader: /* glsl */ `
       attribute vec3 finish;
-      varying vec2 roomAt;
+      varying float roomLight;
       varying vec3 tint, surface, world, face, local, unit;
       void main() {
         mat3 orient = mat3(instanceMatrix);
         vec3 size = vec3(length(orient[0]),length(orient[1]),length(orient[2]));
         surface = finish;
-        roomAt = instanceMatrix[3].xz + floor(instanceMatrix[3].y)*.37;
+        // Evaluate once per vertex. Hashing interpolated coordinates thousands
+        // of metres from the origin produced speckled light within a single pane.
+        vec2 centre = instanceMatrix[3].xz + floor(instanceMatrix[3].y)*.37;
+        roomLight = fract(sin(dot(centre,vec2(.372,.713)))*137.1);
         tint = instanceColor;
         world = (instanceMatrix * vec4(position,1.)).xyz;
         unit = position;
@@ -48,7 +51,7 @@ function finishes(uniforms: THREE.ShaderMaterial["uniforms"]) {
     fragmentShader: /* glsl */ `
       uniform vec3 uGround, uSun;
       uniform float uNight;
-      varying vec2 roomAt;
+      varying float roomLight;
       ${porchLighting}
       varying vec3 tint, surface, world, face, local, unit;
       float hash(vec2 p) {
@@ -138,7 +141,7 @@ function finishes(uniforms: THREE.ShaderMaterial["uniforms"]) {
         c += color*lampLight(world,n,uNight)*surface.y*.62;
         if(kind==9.){
           // Leave some upstairs windows dark as daylight falls.
-          float room=hash(roomAt);
+          float room=roomLight;
           c+=vec3(.76,.475,.198)*uNight*mix(.012,.38,smoothstep(.52,.57,room))*(1.-.57*abs(unit.y));
         }
         if (abs(kind-6.)<.1) c += uNight*vec3(.99,.76,.38);
