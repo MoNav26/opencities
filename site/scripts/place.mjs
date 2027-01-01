@@ -27,6 +27,7 @@ import { zeroOf } from "../../packages/opencities/src/engine/sea.mjs";
 import { planSolar } from "../../packages/opencities/src/engine/solar-plan.ts";
 import { cut } from "../../packages/opencities/src/engine/squares.ts";
 import { lookOf } from "../../packages/opencities/src/engine/styles.ts";
+import { porchTiles } from "../../packages/opencities/src/builder/porches.mjs";
 import { housesOf } from "../../packages/opencities/src/houses.mjs";
 import { withLook } from "../../packages/opencities/src/look.mjs";
 import { shareOf } from "../../packages/opencities/src/solar-shares.mjs";
@@ -144,6 +145,20 @@ export async function makePlace({ id, folder, shared: whole, near, spans, touche
   if (existsSync(join(folder, "sights.json"))) files.set("sights.json", JSON.stringify({ sights: Object.fromEntries(Object.entries(json(join(folder, "sights.json")).sights).map(([k, { kind, name, at, height, elevation, names }]) => [k, { kind, name, at, height, elevation, names }])) }));
   // Which shops light the streets after dark, and when. Only the hours and a spot on the wall, so it is a small part of street.json.
   const street = existsSync(join(folder, "street.json")) ? json(join(folder, "street.json")) : null, lights = street && planLights(drawn, street, place.center);
+  // Size the decorative fronts against the finished footprints, including edits.
+  // Only someone roaming near a tile requests its file.
+  let porches;
+  if (id === "pk/islamabad" || id === "pk/rawalpindi") {
+    const project = flatten(place.center);
+    const optional = (file) => existsSync(join(folder,file)) ? json(join(folder,file)) : undefined;
+    const tiles = porchTiles(drawn, groundOf(data.hills), {
+      paths: street?.paths, shops: street?.shops, fences: optional("fences.json"), furniture: optional("furniture.json"),
+      trees: trees && new Int16Array(trees.buffer,trees.byteOffset,trees.length/2),
+      project: p => project(p).map(v => v/2)
+    });
+    porches = [...tiles.keys()];
+    for (const [key, tile] of tiles) files.set(`near/porches/${key}.json`, JSON.stringify(tile));
+  }
   if (lights) files.set("hours.json", JSON.stringify(lights));
   // On the site, trees and photos still load whole. By tiles, Philadelphia lost its distant woods and sharp ground.
   const scenery = await makeScenery?.(trees);
@@ -157,7 +172,7 @@ export async function makePlace({ id, folder, shared: whole, near, spans, touche
   // The docks are on the map, and which boats lie there is made up here, so a better guess never changes a place.
   const boats = existsSync(join(folder, "piers.json")) ? boatsOf(json(join(folder, "piers.json")), drawn, place) : [];
   if (boats.length) files.set("boats.json", JSON.stringify({ boats }));
-  files.set("place.json", JSON.stringify({ ...place, private: undefined, ...(existsSync(join(folder, "lights.json")) && { lit: true }), ...(merry && { merry }), ...(existsSync(join(folder, "interiors")) && { interiors: read("interiors").map(({ id, name, door, reach }) => ({ id, name, door, reach })) }), landmarks, squares, ...(existsSync(join(folder, "rails.json")) && { rails: true }), ...(existsSync(join(folder, "lifts.json")) && { lifts: true }), ...(existsSync(join(folder, "postboxes.json")) && { postboxes: true }), ...(existsSync(join(folder, "gardens.json")) && { gardens: true }), ...(existsSync(join(folder, "pools.json")) && { pools: true }), ...(existsSync(join(folder, "stairs.json")) && { stairs: true }), ...(solar && { solar: true }), ...(existsSync(join(folder, "power.json")) && { power: true }), ...(existsSync(join(folder, "fences.json")) && { fences: true }), ...(existsSync(join(folder, "footpaths.json")) && { footpaths: true }), ...(existsSync(join(folder, "piers.json")) && { piers: true }), ...(boats.length && { boats: true }), ...(existsSync(join(folder, "furniture.json")) && { furniture: true }), ...(existsSync(join(folder, "signs.json")) && { signs: true }), ...(lights && { clock: lights.zone }) }));
+  files.set("place.json", JSON.stringify({ ...place, porches, private: undefined, ...(existsSync(join(folder, "lights.json")) && { lit: true }), ...(merry && { merry }), ...(existsSync(join(folder, "interiors")) && { interiors: read("interiors").map(({ id, name, door, reach }) => ({ id, name, door, reach })) }), landmarks, squares, ...(existsSync(join(folder, "rails.json")) && { rails: true }), ...(existsSync(join(folder, "lifts.json")) && { lifts: true }), ...(existsSync(join(folder, "postboxes.json")) && { postboxes: true }), ...(existsSync(join(folder, "gardens.json")) && { gardens: true }), ...(existsSync(join(folder, "pools.json")) && { pools: true }), ...(existsSync(join(folder, "stairs.json")) && { stairs: true }), ...(solar && { solar: true }), ...(existsSync(join(folder, "power.json")) && { power: true }), ...(existsSync(join(folder, "fences.json")) && { fences: true }), ...(existsSync(join(folder, "footpaths.json")) && { footpaths: true }), ...(existsSync(join(folder, "piers.json")) && { piers: true }), ...(boats.length && { boats: true }), ...(existsSync(join(folder, "furniture.json")) && { furniture: true }), ...(existsSync(join(folder, "signs.json")) && { signs: true }), ...(lights && { clock: lights.zone }) }));
   // The building panel downloads one small piece of what is known, and never the whole file.
   piecesOf(folder).forEach((p, i) => files.set(`about/${i}.json`, JSON.stringify(p)));
   return { files, facts: { landmarks, spots: spots.length, ...(whole && { where: spotsOf(original, place.center, facts) }), ...(touches && { size }) } };
