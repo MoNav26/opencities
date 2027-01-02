@@ -499,7 +499,7 @@ export async function explorer({ under, mappedSidewalks, cobbles, fineGround, fu
         const id = building[0];
         if (!id || !landmarks.has(id) || seen.has(id)) continue;
         seen.add(id);
-        const ring = building.slice(2);
+        const ring = building.slice(2) as number[];
         let x = 0, z = 0;
         for (let i = 0; i < ring.length; i += 2) { x += ring[i] / 2; z += -ring[i + 1] / 2; }
         marks.push({ x: x / (ring.length / 2), z: z / (ring.length / 2) });
