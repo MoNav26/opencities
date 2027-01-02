@@ -1,7 +1,7 @@
 import { builtUpOf } from "./built-up.ts";
 import type { Roads } from "./roads.ts";
 
-type Building = readonly [unknown, number, ...number[]];
+type Building = readonly [string | 0, number, ...number[]];
 type Point = { x: number; z: number };
 
 const BLOCK = 40;
@@ -48,7 +48,7 @@ export function busynessOf(map: BusyMap, shops: Point[], stations: Point[], land
   const built = builtUpOf(map.buildings ?? []);
   const floors = new Map<string, { x: number; z: number; area: number }[]>();
   for (const building of map.buildings ?? []) {
-    const ring = building.slice(2), at = centerOf(ring), k = key(at.x, at.z);
+    const ring = building.slice(2) as number[], at = centerOf(ring), k = key(at.x, at.z);
     const row = { ...at, area: areaOf(ring) * Math.max(3, building[1] || 6) };
     const list = floors.get(k);
     if (list) list.push(row); else floors.set(k, [row]);
