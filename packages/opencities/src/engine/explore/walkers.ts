@@ -65,16 +65,24 @@ export function residents(paths: Path[], count: number, most: number, lawn: Clea
       const x = stretch.x + stretch.dx * length * i, z = stretch.z + stretch.dz * length * i;
       const path = groups === 1 ? stretch : { ...stretch, x, z, long: length, seed: rollOf(x, z) };
       // The stretch keeps its seed. A quiet block keeps only the groups whose seed is under its score.
-      if (busy && path.seed > busy(x, z)) continue;
-      place(path);
+      const score = busy?.(x, z) ?? 1;
+      // Most quiet stretches stay empty. A few, fixed by the spot, keep one jogger or dog walker.
+      const lone = Boolean(busy) && score < 0.12 && path.seed < 0.045;
+      if (busy && path.seed > score && !lone) continue;
+      place(path, lone);
     }
   }
-  function place(path: Path) {
+  function place(path: Path, lone = false) {
     const { x, z, dx, dz, long, seed, wide } = path, random = (k: number) => rollOf(seed, k);
     const along = long * (0.25 + random(1) * 0.5), dir = random(2) < 0.5 ? 1 : -1, yaw = Math.atan2(-dx * dir, -dz * dir);
     const add = (way: string, speed: number, side: number, facing: number, mate = 0) => {
       people.push({ path, who: (Math.floor(seed * count) + mate) % count, way, rest: rest[way] ?? way, speed, along, side, dir, yaw: facing, distance: seed, pause: 0, offset: seed * 21 + mate * 3 });
     };
+    if (lone) {
+      const dog = random(4) < 0.5, way = dog ? "leash" : "run";
+      add(way, dog ? 1.2 : 2.6, 0, yaw);
+      return;
+    }
     const pair = wide >= 0.6 && people.length + 2 <= most;
     const k = random(3), v = random(4);
     const verge = path.verge;

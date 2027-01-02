@@ -1,6 +1,6 @@
 /** Scene rings are half meters east and north. Explore uses meters east and south. */
 type Ring = readonly number[];
-type Building = readonly [string | 0, number, ...number[]];
+export type Building = readonly [string | 0, number, ...number[]];
 
 const CELL = 48;
 const key = (i: number, j: number) => i * 65536 + j;

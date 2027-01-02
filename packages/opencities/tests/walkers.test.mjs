@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { footpaths } from "../src/engine/explore/walks.ts";
 import { roadsOf } from "../src/engine/explore/roads.ts";
+import { busynessOf } from "../src/engine/explore/busyness.ts";
 import { advance, residents, withinRings } from "../src/engine/explore/walkers.ts";
 
 const flat = () => 0, open = () => true;
@@ -194,15 +195,30 @@ test("two people on crossing walks turn back before they touch, and part again",
 
 test("an empty road stays empty, a busy street fills to the limit, and a suburb is in between", () => {
   const paths = footpaths(roadsOf(Array.from({ length: 8 }, (_, i) => [6, -160, i * 36 - 120, 160, i * 36 - 120])), undefined, flat, open)(0, 0);
-  const empty = residents(paths, 14, 16, open, false, () => 0);
+  const empty = residents(paths, 14, 96, open, false, () => 0);
   const rare = residents(paths, 14, 48, open, false, () => 0.06);
   const suburb = residents(paths, 14, 96, open, false, () => 0.28);
   const busy = residents(paths, 14, 96, open, false, () => 1);
-  assert.equal(empty.length, 0);
+  // A quiet road is mostly empty. The few people on it are one jogger or dog walker, fixed by the spot.
+  assert.ok(empty.length > 0 && empty.length < suburb.length / 3, `quiet ${empty.length}`);
+  assert.ok(empty.every((p) => p.way === "run" || p.way === "leash"));
+  assert.deepEqual(empty, residents(paths, 14, 96, open, false, () => 0));
   assert.ok(rare.length < suburb.length, `rare ${rare.length}`);
   assert.equal(residents(paths, 14, 16, open, false, () => 1).length, 16);
   assert.ok(suburb.length > rare.length && suburb.length < busy.length, `suburb ${suburb.length} of ${busy.length}`);
   assert.deepEqual(suburb, residents(paths, 14, 96, open, false, () => 0.28));
   const night = residents(paths, 14, 96, open, false, () => 0.28 * 0.42);
   assert.ok(night.length < suburb.length, `night ${night.length} day ${suburb.length}`);
+});
+
+test("a station and a landmark raise the score, and a wide road with nothing beside it stays low", () => {
+  const roads = roadsOf([[16, -80, 0, 80, 0]]);
+  const flatGround = () => 0;
+  const quiet = busynessOf({ buildings: [], roads: [[16, -80, 0, 80, 0]] }, [], [], [], roads, [], [], null, flatGround);
+  const station = busynessOf({ buildings: [], roads: [[6, -80, 0, 80, 0]] }, [], [{ x: 0, z: 0 }], [], roadsOf([[6, -80, 0, 80, 0]]), [], [], null, flatGround);
+  const landmark = busynessOf({ buildings: [], roads: [[6, -80, 0, 80, 0]] }, [], [], [{ x: 0, z: 0 }], roadsOf([[6, -80, 0, 80, 0]]), [], [], null, flatGround);
+  const bare = busynessOf({ buildings: [], roads: [[6, -80, 0, 80, 0]] }, [], [], [], roadsOf([[6, -80, 0, 80, 0]]), [], [], null, flatGround);
+  assert.ok(quiet(0, 8) <= 0.06, `wide ${quiet(0, 8)}`);
+  assert.ok(station(0, 8) > bare(0, 8), `station ${station(0, 8)} bare ${bare(0, 8)}`);
+  assert.ok(landmark(0, 8) > bare(0, 8), `landmark ${landmark(0, 8)} bare ${bare(0, 8)}`);
 });

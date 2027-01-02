@@ -1,3 +1,4 @@
+import { FREEWAY } from "../freeways.ts";
 import { builtUpOf } from "./built-up.ts";
 import type { Roads } from "./roads.ts";
 
@@ -44,7 +45,7 @@ export type BusyMap = {
 };
 
 /** How busy a stretch of walk is, from 0 to 1. The daytime part is kept for each block. */
-export function busynessOf(map: BusyMap, shops: Point[], stations: Point[], landmarks: Point[], roads: Pick<Roads, "edge">, walks: readonly (readonly number[])[], squares: readonly (readonly number[])[], parks: ((x: number, z: number) => boolean) | null, ground: (x: number, z: number) => number) {
+export function busynessOf(map: BusyMap, shops: Point[], stations: Point[], landmarks: Point[], roads: Pick<Roads, "near">, walks: readonly (readonly number[])[], squares: readonly (readonly number[])[], parks: ((x: number, z: number) => boolean) | null, ground: (x: number, z: number) => number) {
   const built = builtUpOf(map.buildings ?? []);
   const floors = new Map<string, { x: number; z: number; area: number }[]>();
   for (const building of map.buildings ?? []) {
@@ -87,8 +88,11 @@ export function busynessOf(map: BusyMap, shops: Point[], stations: Point[], land
     if (parks?.(cx, cz)) score = Math.max(score, 0.34);
     const slope = Math.abs(ground(cx + 8, cz) - ground(cx - 8, cz)) / 16;
     if (slope > 0.12) score *= 0.45;
-    // A wide road with nothing built along it stays quiet. The road edge alone does not name its width, so the empty score already covers that.
-    void roads;
+    // A wide, fast road with nothing built beside it stays quiet, even if a landmark sits farther off.
+    let wide = 0;
+    for (const piece of roads.near(cx, cz, 36)) if (piece.width !== FREEWAY) wide = Math.max(wide, piece.width);
+    const freeway = [...roads.near(cx, cz, 36)].some((piece) => piece.width === FREEWAY);
+    if ((wide >= 12 || freeway) && floor < 1200 && shopsHere < 2 && !parks?.(cx, cz)) score = Math.min(score, 0.06);
     if (floor < 400 && !shopsHere && !parks?.(cx, cz)) score = Math.min(score, 0.08);
     day.set(k, score);
     return score;
