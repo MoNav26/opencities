@@ -101,17 +101,21 @@
     2530,
     5775
   ],
+  "ownHouses": [{ "at": [38.729, -9.1375], "reach": 750 }],
   "counts": {
     "mapped": 57395,
-    "drawn": 26000,
+    "drawn": 28372,
     "recorded": 5097,
     "floors": 4581,
     "guessed": 16322,
     "sections": 1852,
     "bridges": 1526,
-    "trees": 74297,
-    "mappedTrees": 14297,
-    "canopy": 163677
+    "trees": 74344,
+    "mappedTrees": 14285,
+    "canopy": 163677,
+    "joined": 28821,
+    "blocks": 16153,
+    "ownHouses": 2372
   },
   "relief": 172,
   "built": "2026-12-25",
@@ -141,7 +145,8 @@
   ],
   "blossoms": {"tree": "jacaranda", "from": "05-20", "to": "06-30", "source": "https://www.visitlisboa.com/en/articles/jacarandas-the-purple-lisbon", "checked": "2026-12-30"},
   "famousTrees": [
-    {"species": "Jacaranda mimosifolia", "streets": ["Avenida Dom Carlos I", "Avenida da Torre de Belém"], "rows": true, "tall": 9, "source": "https://www.visitlisboa.com/en/articles/jacarandas-the-purple-lisbon", "checked": "2026-12-30"},
+    {"species": "Jacaranda mimosifolia", "streets": ["Avenida da Torre de Belém"], "rows": true, "tall": 9, "source": "https://www.visitlisboa.com/en/articles/jacarandas-the-purple-lisbon", "checked": "2026-12-30"},
+    {"species": "Jacaranda mimosifolia", "streets": ["Avenida Dom Carlos I"], "between": [[38.7124, -9.1539], [38.7060, -9.1524]], "rows": true, "tall": 9, "source": "https://www.visitlisboa.com/en/articles/jacarandas-the-purple-lisbon", "checked": "2026-12-30"},
     {"species": "Jacaranda mimosifolia", "streets": ["Largo do Carmo", "Largo do Rato"], "source": "https://www.visitlisboa.com/en/articles/jacarandas-the-purple-lisbon", "checked": "2026-12-30"},
     {"species": "Jacaranda mimosifolia", "parks": [[38.729, -9.153]], "share": 0.15, "source": "https://www.visitlisboa.com/en/articles/jacarandas-the-purple-lisbon", "checked": "2026-12-30"}
   ],
@@ -164,6 +169,7 @@
       "url": "https://dados.gov.pt/pt/datasets/ortofotos-25-cm-portugal-continental-2025/",
       "used": "Aerial photos, and where trees stand in parks"
     },
+    { "name": "Direção-Geral do Território, LiDAR 2024", "license": "CC BY 4.0", "url": "https://dados.gov.pt/pt/datasets/dados-lidar-de-portugal-continental/", "used": "Heights of the buildings around Arroios" },
     {"name":"andyszy","license":"MIT","url":"https://github.com/william-wei-zhu/opencities/blob/main/site/scripts/art/lisbon-rossio.mjs","used":"Paving of Rossio"},
     {"name":"andyszy","license":"MIT","url":"https://github.com/william-wei-zhu/opencities/blob/main/site/scripts/art/lisbon-pink-street.mjs","used":"Paving of Pink Street"}
   ]
