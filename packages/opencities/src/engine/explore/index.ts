@@ -61,7 +61,7 @@ import type { MapData, walkers } from "./walkers.ts";
 import { takesTrim, trimOf } from "./trim.ts";
 import type { homesOf } from "./homes.ts";
 import { PACE, type Roam, strideOf } from "./headset.ts";
-import { backOf, EYES, pulled, roomy, type Spin, spinFrom, tilted, turned, type View } from "./views.ts";
+import { backOf, EYES, pulled, roomy, skyward, standing, type Spin, spinFrom, tilted, turned, type View } from "./views.ts";
 
 export type StreetLoading = {
   /** Prepare the whole neighborhood at a snapped destination before moving there. */
@@ -1075,8 +1075,8 @@ export async function explorer({ under, mappedSidewalks, cobbles, fineGround, fu
       close += (Number(hovering) - close) * Math.min(1, dt * 2);
       // On skis the camera falls back with speed, and looks down the slope.
       const steep = skis ? Math.max(0, -Math.atan(skis.kit.gradeOf(world, at, turn))) : 0;
-      const far = ((driving && drive.cycling ? 6.2 : sitting ? 7.4 + (driving ? Math.max(0, drive.along(turn)) * 0.022 : 0) : 4.6 + (!skis ? 0 : skis.ball ? 1.5 + skis.ball.radius * 2 + skis.kit.pace(skis.ball) * 0.09 : 0.8 + skis.run.speed * 0.09)) + 5 * Math.sqrt(above)) * (1 - 0.4 * close), down = Math.min(1.2, pitch + above * 0.12 + steep * 0.8);
-      const back = new THREE.Vector3(...(still() ? backOf(spin.yaw, spin.pitch) : backOf(yaw, down))), want = still() ? spin.far : far;
+      const far = ((driving && drive.cycling ? 6.2 : sitting ? 7.4 + (driving ? Math.max(0, drive.along(turn)) * 0.022 : 0) : 4.6 + (!skis ? 0 : skis.ball ? 1.5 + skis.ball.radius * 2 + skis.kit.pace(skis.ball) * 0.09 : 0.8 + skis.run.speed * 0.09)) + 5 * Math.sqrt(above)) * (1 - 0.4 * close), up = still() ? 0 : skyward(pitch), down = Math.min(1.2, pitch + (above * 0.12 + steep * 0.8) * (1 - up));
+      const back = new THREE.Vector3(...(still() ? backOf(spin.yaw, spin.pitch) : backOf(yaw, standing(down, far)))), want = still() ? spin.far : far;
       ray.set(aim, back);
       const around = world.between(at.x, at.z, at.x + back.x * (want + 0.5), at.z + back.z * (want + 0.5)).filter((s) => !s.site), wall = pick(ray, around.filter((s) => !s.rough)), hit = new THREE.Vector3();
       let room = want;
@@ -1117,7 +1117,10 @@ export async function explorer({ under, mappedSidewalks, cobbles, fineGround, fu
       // High up nothing is close, and distant buildings would flicker.
       camera.near = near;
       camera.updateProjectionMatrix();
-      camera.lookAt(hit.copy(aim));
+      hit.copy(aim);
+      // Looking up, it turns away from the person, toward the sky.
+      if (up) { const [x, y, z] = backOf(yaw, down), sight = hit.sub(eye).normalize().multiplyScalar(1 - up); hit.set(eye.x + sight.x - x * up, eye.y + sight.y - y * up, eye.z + sight.z - z * up); }
+      camera.lookAt(hit);
       camera.updateMatrixWorld();
       trim.follow(camera, contact);
       crowd?.follow(at, dt, city.raining(), yaw, camera);
