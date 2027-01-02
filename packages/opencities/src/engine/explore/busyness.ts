@@ -1,107 +1,71 @@
-import { FREEWAY } from "../freeways.ts";
-import { builtUpOf } from "./built-up.ts";
+import { builtUpOf, type Standing } from "./built-up.ts";
 import type { Roads } from "./roads.ts";
 
-type Building = readonly [string | 0, number, ...number[]];
 type Point = { x: number; z: number };
+export type Busy = {
+  /** What stands around a spot: the walls that stop people. */
+  near: (x: number, z: number, r: number) => readonly (Standing & { id: string })[];
+  /** Whether a building is one of the place's landmarks. */
+  landmark?: (id: string) => boolean;
+  shops?: Point[];
+  stations?: Point[];
+  roads: Pick<Roads, "near">;
+  /** Walking streets and park paths, in half meters east and north. */
+  walks?: readonly (readonly number[])[];
+  /** The outlines of squares, in half meters. */
+  squares?: readonly (readonly number[])[];
+  park?: ((x: number, z: number) => boolean) | null;
+};
 
+/** The score is worked out once for each block of this many meters. */
 const BLOCK = 40;
-const key = (x: number, z: number) => `${Math.floor(x / BLOCK)},${Math.floor(z / BLOCK)}`;
 
-function areaOf(ring: readonly number[]) {
-  let sum = 0;
-  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) sum += ring[j] * ring[i + 1] - ring[i] * ring[j + 1];
-  return Math.abs(sum) / 8;
-}
-
-function centerOf(ring: readonly number[]) {
-  let x = 0, z = 0, n = ring.length / 2;
-  for (let i = 0; i < ring.length; i += 2) { x += ring[i] / 2; z += -ring[i + 1] / 2; }
-  return { x: x / n, z: z / n };
-}
-
-function grid(points: Point[], cell = 48) {
-  const cells = new Map<string, Point[]>();
+/** Counts how many points lie within some meters of a spot. */
+function counter(points: Iterable<Point>, cell: number) {
+  const cells = new Map<number, Point[]>(), at = (v: number) => Math.floor(v / cell);
   for (const p of points) {
-    const k = `${Math.floor(p.x / cell)},${Math.floor(p.z / cell)}`;
-    const list = cells.get(k);
+    const k = at(p.x) * 65536 + at(p.z), list = cells.get(k);
     if (list) list.push(p); else cells.set(k, [p]);
   }
   return (x: number, z: number, far: number) => {
     let n = 0;
-    const span = Math.ceil(far / cell);
-    const i0 = Math.floor(x / cell), j0 = Math.floor(z / cell);
-    for (let i = i0 - span; i <= i0 + span; i++) for (let j = j0 - span; j <= j0 + span; j++)
-      for (const p of cells.get(`${i},${j}`) ?? []) if (Math.hypot(p.x - x, p.z - z) <= far) n++;
+    for (let i = at(x - far); i <= at(x + far); i++) for (let j = at(z - far); j <= at(z + far); j++)
+      for (const p of cells.get(i * 65536 + j) ?? []) if (Math.hypot(p.x - x, p.z - z) <= far) n++;
     return n;
   };
 }
 
-export type BusyMap = {
-  buildings?: readonly Building[];
-  green?: number[][];
-  sand?: number[][];
-  roads?: [number, ...number[]][];
-};
+function* corners(lines: readonly (readonly number[])[]): Generator<Point> {
+  for (const line of lines) for (let i = 0; i + 1 < line.length; i += 2) yield { x: line[i] / 2, z: -line[i + 1] / 2 };
+}
 
-/** How busy a stretch of walk is, from 0 to 1. The daytime part is kept for each block. */
-export function busynessOf(map: BusyMap, shops: Point[], stations: Point[], landmarks: Point[], roads: Pick<Roads, "near">, walks: readonly (readonly number[])[], squares: readonly (readonly number[])[], parks: ((x: number, z: number) => boolean) | null, ground: (x: number, z: number) => number) {
-  const built = builtUpOf(map.buildings ?? []);
-  const floors = new Map<string, { x: number; z: number; area: number }[]>();
-  for (const building of map.buildings ?? []) {
-    const ring = building.slice(2) as number[], at = centerOf(ring), k = key(at.x, at.z);
-    const row = { ...at, area: areaOf(ring) * Math.max(3, building[1] || 6) };
-    const list = floors.get(k);
-    if (list) list.push(row); else floors.set(k, [row]);
-  }
-  const shopNear = grid(shops), stationNear = grid(stations, 80), landmarkNear = grid(landmarks, 80);
-  const walkPoints = walks.flatMap((line) => {
-    const out: Point[] = [];
-    for (let i = 1; i + 1 < line.length; i += 2) out.push({ x: line[i] / 2, z: -line[i + 1] / 2 });
-    return out;
-  });
-  const walkNear = grid(walkPoints);
-  const squarePoints = squares.map((ring) => centerOf(ring));
-  const squareNear = grid(squarePoints, 80);
-  const day = new Map<string, number>();
+/** How busy a stretch of walk is, from 0 to 1. */
+export function busynessOf({ near, landmark, shops = [], stations = [], roads, walks = [], squares = [], park }: Busy) {
+  const builtAt = builtUpOf(near), shopsNear = counter(shops, 60), stationsNear = counter(stations, 90), walksNear = counter(corners([...walks, ...squares]), 48);
+  const day = new Map<number, number>();
 
-  const floorNear = (x: number, z: number) => {
-    let sum = 0;
-    const i0 = Math.floor(x / BLOCK), j0 = Math.floor(z / BLOCK);
-    for (let i = i0 - 3; i <= i0 + 3; i++) for (let j = j0 - 3; j <= j0 + 3; j++)
-      for (const b of floors.get(`${i},${j}`) ?? []) if (Math.hypot(b.x - x, b.z - z) <= 100) sum += b.area;
-    return sum;
-  };
-
-  const base = (x: number, z: number) => {
-    const k = key(x, z), had = day.get(k);
-    if (had !== undefined) return had;
-    const cx = (Math.floor(x / BLOCK) + 0.5) * BLOCK, cz = (Math.floor(z / BLOCK) + 0.5) * BLOCK;
-    const floor = floorNear(cx, cz);
-    // About 25,000 m² of floor within 100 m is a full downtown block. Buildings alone still decide where few shops are mapped.
-    let score = Math.min(1, floor / 25000) * 0.72 + built(cx, cz, 100) * 0.28;
-    const shopsHere = shopNear(cx, cz, 60);
-    if (shopsHere) score = Math.min(1, score + Math.min(0.28, shopsHere / 18));
-    if (stationNear(cx, cz, 90)) score = Math.min(1, score + 0.16);
-    if (landmarkNear(cx, cz, 80)) score = Math.min(1, score + 0.08);
-    if (squareNear(cx, cz, 50) || walkNear(cx, cz, 28)) score = Math.min(1, score + 0.12);
-    if (parks?.(cx, cz)) score = Math.max(score, 0.34);
-    const slope = Math.abs(ground(cx + 8, cz) - ground(cx - 8, cz)) / 16;
-    if (slope > 0.12) score *= 0.45;
-    // A wide, fast road with nothing built beside it stays quiet, even if a landmark sits farther off.
-    let wide = 0;
-    for (const piece of roads.near(cx, cz, 36)) if (piece.width !== FREEWAY) wide = Math.max(wide, piece.width);
-    const freeway = [...roads.near(cx, cz, 36)].some((piece) => piece.width === FREEWAY);
-    if ((wide >= 12 || freeway) && floor < 1200 && shopsHere < 2 && !parks?.(cx, cz)) score = Math.min(score, 0.06);
-    if (floor < 400 && !shopsHere && !parks?.(cx, cz)) score = Math.min(score, 0.08);
-    day.set(k, score);
-    return score;
+  const score = (x: number, z: number) => {
+    const { built, floors } = builtAt(x, z, 100, 20), shopsHere = shopsNear(x, z, 60), green = Boolean(park?.(x, z));
+    // About 0.2 among houses, 0.7 in a street of five floors and 0.9 between towers.
+    let busy = (1 - Math.exp(-floors / 1.6)) * 0.85 + built * 0.1 + Math.min(0.28, shopsHere / 18);
+    if (stationsNear(x, z, 90)) busy += 0.16;
+    if (landmark && near(x, z, 80).some((s) => s.id && landmark(s.id))) busy += 0.08;
+    if (walksNear(x, z, 40)) busy += 0.12;
+    if (green) return Math.max(0.34, Math.min(1, busy));
+    if (floors < 0.05 && shopsHere < 2) {
+      // Nobody strolls along a wide road with nothing beside it, and few walk past the last houses.
+      const wide = [...roads.near(x, z, 36)].some((road) => road.width >= 12);
+      busy = Math.min(busy, wide ? 0.06 : 0.3);
+    }
+    return Math.min(1, busy);
   };
 
   return (x: number, z: number, night = false, rain = false) => {
-    let score = base(x, z);
-    if (night) score *= parks?.(x, z) ? 0.25 : 0.42;
-    if (rain) score *= 0.7;
-    return Math.max(0, Math.min(1, score));
+    const i = Math.floor(x / BLOCK), j = Math.floor(z / BLOCK), k = i * 65536 + j, cx = (i + 0.5) * BLOCK, cz = (j + 0.5) * BLOCK;
+    let busy = day.get(k);
+    if (busy === undefined) day.set(k, (busy = score(cx, cz)));
+    // Downtown stays out late. Streets of houses and parks empty.
+    if (night) busy *= park?.(cx, cz) ? 0.25 : 0.35 + 0.4 * busy;
+    return rain ? busy * 0.7 : busy;
   };
 }

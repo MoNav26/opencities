@@ -195,30 +195,49 @@ test("two people on crossing walks turn back before they touch, and part again",
 
 test("an empty road stays empty, a busy street fills to the limit, and a suburb is in between", () => {
   const paths = footpaths(roadsOf(Array.from({ length: 8 }, (_, i) => [6, -160, i * 36 - 120, 160, i * 36 - 120])), undefined, flat, open)(0, 0);
-  const empty = residents(paths, 14, 96, open, false, () => 0);
-  const rare = residents(paths, 14, 48, open, false, () => 0.06);
-  const suburb = residents(paths, 14, 96, open, false, () => 0.28);
-  const busy = residents(paths, 14, 96, open, false, () => 1);
+  const empty = residents(paths, 14, 1000, open, false, () => 0);
+  const rare = residents(paths, 14, 1000, open, false, () => 0.06);
+  const suburb = residents(paths, 14, 1000, open, false, () => 0.28);
+  const busy = residents(paths, 14, 1000, open, false, () => 1);
   // A quiet road is mostly empty. The few people on it are one jogger or dog walker, fixed by the spot.
   assert.ok(empty.length > 0 && empty.length < suburb.length / 3, `quiet ${empty.length}`);
   assert.ok(empty.every((p) => p.way === "run" || p.way === "leash"));
-  assert.deepEqual(empty, residents(paths, 14, 96, open, false, () => 0));
+  assert.deepEqual(empty, residents(paths, 14, 1000, open, false, () => 0));
   assert.ok(rare.length < suburb.length, `rare ${rare.length}`);
   assert.equal(residents(paths, 14, 16, open, false, () => 1).length, 16);
   assert.ok(suburb.length > rare.length && suburb.length < busy.length, `suburb ${suburb.length} of ${busy.length}`);
-  assert.deepEqual(suburb, residents(paths, 14, 96, open, false, () => 0.28));
-  const night = residents(paths, 14, 96, open, false, () => 0.28 * 0.42);
+  assert.deepEqual(suburb, residents(paths, 14, 1000, open, false, () => 0.28));
+  const night = residents(paths, 14, 1000, open, false, () => 0.28 * 0.42);
   assert.ok(night.length < suburb.length, `night ${night.length} day ${suburb.length}`);
 });
 
-test("a station and a landmark raise the score, and a wide road with nothing beside it stays low", () => {
-  const roads = roadsOf([[16, -80, 0, 80, 0]]);
-  const flatGround = () => 0;
-  const quiet = busynessOf({ buildings: [], roads: [[16, -80, 0, 80, 0]] }, [], [], [], roads, [], [], null, flatGround);
-  const station = busynessOf({ buildings: [], roads: [[6, -80, 0, 80, 0]] }, [], [{ x: 0, z: 0 }], [], roadsOf([[6, -80, 0, 80, 0]]), [], [], null, flatGround);
-  const landmark = busynessOf({ buildings: [], roads: [[6, -80, 0, 80, 0]] }, [], [], [{ x: 0, z: 0 }], roadsOf([[6, -80, 0, 80, 0]]), [], [], null, flatGround);
-  const bare = busynessOf({ buildings: [], roads: [[6, -80, 0, 80, 0]] }, [], [], [], roadsOf([[6, -80, 0, 80, 0]]), [], [], null, flatGround);
-  assert.ok(quiet(0, 8) <= 0.06, `wide ${quiet(0, 8)}`);
-  assert.ok(station(0, 8) > bare(0, 8), `station ${station(0, 8)} bare ${bare(0, 8)}`);
-  assert.ok(landmark(0, 8) > bare(0, 8), `landmark ${landmark(0, 8)} bare ${bare(0, 8)}`);
+test("quiet streets show many different people", () => {
+  const paths = footpaths(roadsOf(Array.from({ length: 8 }, (_, i) => [6, -160, i * 36 - 120, 160, i * 36 - 120])), undefined, flat, open)(0, 0);
+  const faces = (score) => new Set(residents(paths, 14, 96, open, false, () => score).map((p) => p.who));
+  assert.ok(faces(0.3).size >= 8, `${faces(0.3).size} faces among houses`);
+});
+
+/** A grid of square blocks, as the walls around a visitor. */
+const blocksOf = (side, gap, tall) => {
+  const all = [];
+  for (let x = -300; x < 300; x += side + gap) for (let z = -300; z < 300; z += side + gap) {
+    const min = { x, z }, max = { x: x + side, z: z + side };
+    all.push({ id: "", low: 0, high: tall, box: { min, max }, ring: [[min.x, min.z], [max.x, min.z], [max.x, max.z], [min.x, max.z]].map(([a, b]) => ({ x: a, y: -b })) });
+  }
+  return () => all;
+};
+
+test("towers are busier than houses, and a wide road with nothing beside it stays empty", () => {
+  const street = roadsOf([[6, -80, 0, 80, 0]]), wide = roadsOf([[16, -80, 0, 80, 0]]), none = () => [];
+  const at = (near, more = {}) => busynessOf({ near, roads: street, ...more })(0, 8);
+  const towers = at(blocksOf(40, 20, 60)), houses = at(blocksOf(11, 16, 6)), bare = at(none);
+  assert.ok(towers > 0.85, `towers ${towers}`);
+  assert.ok(houses > 0.15 && houses < 0.45, `houses ${houses}`);
+  assert.ok(bare < 0.12, `bare ${bare}`);
+  assert.ok(at(none, { roads: wide, stations: [{ x: 0, z: 0 }] }) <= 0.06);
+  assert.ok(at(none, { stations: [{ x: 0, z: 0 }] }) > bare);
+  const home = [{ ...blocksOf(11, 16, 6)()[0], id: "w1" }];
+  assert.ok(at(() => home, { landmark: (id) => id === "w1" }) > at(() => home));
+  const park = busynessOf({ near: none, roads: street, park: () => true });
+  assert.ok(park(0, 8) > park(0, 8, true) && park(0, 8) > park(0, 8, false, true), "fewer at night and in the rain");
 });

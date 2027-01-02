@@ -487,24 +487,11 @@ export async function explorer({ under, mappedSidewalks, cobbles, fineGround, fu
     const mine = calling = new AbortController(), { signal } = mine, sunken = nearPit(pits ?? []);
     const clear = (x: number, z: number, r: number) => { const y = ground(x, z); return !sunken(x, z) && !company?.lives(x, z, r) && !things.push({ x, y, z }, r, TALL) && walls.fits(x, y, z, r, TALL); };
     try {
-      const [{ walkers }, f, park] = await Promise.all([import("./walkers.ts"), file, parks?.()]);
+      const [{ walkers }, f, park, named] = await Promise.all([import("./walkers.ts"), file, parks?.(), signs?.().catch(() => null)]);
       if (signal.aborted) return;
       const shops = (f?.shops ?? []).map((shop) => { const [x, z] = spot(shop.at); return { x, z }; });
-      // Station signs and landmark buildings are already on the map. A place with neither passes none.
-      const named = signs ? await signs().catch(() => undefined) : undefined;
-      if (signal.aborted) return;
-      const stations = (named?.stations ?? []).map((station) => { const [x, z] = spot([station[0], station[1]]); return { x, z }; });
-      const marks: { x: number; z: number }[] = [], seen = new Set<string>();
-      for (const building of lie.buildings) {
-        const id = building[0];
-        if (!id || !landmarks.has(id) || seen.has(id)) continue;
-        seen.add(id);
-        const ring = building.slice(2) as number[];
-        let x = 0, z = 0;
-        for (let i = 0; i < ring.length; i += 2) { x += ring[i] / 2; z += -ring[i + 1] / 2; }
-        marks.push({ x: x / (ring.length / 2), z: z / (ring.length / 2) });
-      }
-      const made = await walkers({ url, signal, scene: stage, map: lie, roads: net, paths: f?.paths, parks: park, benches: () => things.furniture, shops, stations, landmarks: marks, dark: () => city.light.uNight.value > 0.5, snowy: () => city.skin.uniforms.uSnow.value > 0.3, ground, floor: (x, z) => streets.floor(x, ground(x, z), z), clear, small: city.closeUp.small, country: city.country });
+      const stations = (named?.stations ?? []).map(([lat, lon]) => { const [x, z] = spot([lat, lon]); return { x, z }; });
+      const made = await walkers({ url, signal, scene: stage, map: lie, roads: net, paths: f?.paths, parks: park, benches: () => things.furniture, near: walls.near, landmark: (id) => landmarks.has(id), shops, stations, dark: () => city.light.uNight.value > 0.5, snowy: () => city.skin.uniforms.uSnow.value > 0.3, ground, floor: (x, z) => streets.floor(x, ground(x, z), z), clear, small: city.closeUp.small, country: city.country });
       if (signal.aborted) made?.dispose(); else crowd = made;
     } catch (e) { if (!signal.aborted) throw e; }
   };
