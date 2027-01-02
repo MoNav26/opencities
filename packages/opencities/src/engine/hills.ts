@@ -143,6 +143,14 @@ export function paintFlat(renderer: THREE.WebGLRenderer, paint: Paint, [west, no
   return target;
 }
 
+/** More finer squares than this, and the ground is made in pieces. Warsaw has 4,187. */
+const MANY_FINE = 5000;
+/** Eight by eight pieces of a height grid, which share the corners along their sides, so no gap opens between them. */
+const piecesOf = (across: number) => {
+  const wide = Math.ceil((across - 1) / 8), from = Array.from({ length: 8 }, (_, i) => i * wide).filter((i) => i < across - 1);
+  return from.flatMap((z0) => from.map((x0) => ({ x0, z0, x1: Math.min(across - 1, x0 + wide), z1: Math.min(across - 1, z0 + wide) })));
+};
+
 /** What the ground's shader has to know about the rock. Phones leave out the treetops, which cost the most. */
 const stoneDefines = (stone?: Stone, small = false) => (stone ? { STONE: STONES[stone].kind, SHOWS: `vec2(${STONES[stone].shows.map((v) => v.toFixed(3)).join(", ")})`, ...(!small && { CANOPY: 1 }) } : {});
 
@@ -159,11 +167,25 @@ export function buildHills(hills: Hills, paint: Paint, uniforms: Record<string, 
   if (hills.tunnels) portals(material, hills.tunnels);
   const below = hills.pits?.length ? pitsOf(hills, hills.pits, material) : null;
   const patches = stream && across > PATCH_CELLS + 1 ? terrainPatches(hills, terrainGrid(hills, up, hills.fine && finerFor(hills)), groundOf(hills), material) : null;
-  // Squares with a level road are drawn apart, near the visitor, so the ground of the whole map has to say where each of them is.
-  const measured = hills.fine && measuredFor(hills), places = !patches && roadsOn(hills) ? new Map(levelSquares(hills).map((k) => [k, 0])) : undefined;
-  const mesh = patches?.mesh ?? new THREE.Mesh(terrainGrid(hills, up, measured).exact(whole, false, undefined, places), material);
-  const level = places ? levelPatches(hills, terrainGrid(hills, up, finerFor(hills)), places, mesh as THREE.Mesh, material) : null;
-  if (!patches) {
+  // A map with thousands of measured squares makes its ground in pieces to avoid a long freeze.
+  const pieces = !patches && (hills.fine?.squares.length ?? 0) > MANY_FINE ? piecesOf(across) : null;
+  const measured = hills.fine && measuredFor(hills), grid = terrainGrid(hills, up, measured);
+  const squares = !patches && roadsOn(hills) ? levelSquares(hills) : [];
+  const owners = new Map<number, { index: THREE.BufferAttribute; offset: number }>();
+  const baseOf = (bounds: typeof whole, split: boolean) => {
+    const { x0, z0, x1, z1 } = bounds;
+    const places = squares.length ? new Map(squares.filter((square) => {
+      const x = square % across, z = Math.floor(square / across);
+      return x >= x0 && x < x1 && z >= z0 && z < z1;
+    }).map((square) => [square, -1])) : undefined;
+    const piece = new THREE.Mesh(grid.exact(bounds, split, undefined, places, split), material);
+    for (const [square, offset] of places ?? []) if (offset >= 0) owners.set(square, { index: piece.geometry.index!, offset });
+    piece.renderOrder = 5;
+    return piece;
+  };
+  const mesh = patches?.mesh ?? (pieces ? new THREE.Group() : baseOf(whole, false));
+  const level = squares.length ? levelPatches(hills, terrainGrid(hills, up, finerFor(hills)), squares, owners, mesh, material) : null;
+  if (!patches && !pieces) {
     mesh.renderOrder = 5;
     mesh.frustumCulled = false;
   }
@@ -178,6 +200,11 @@ export function buildHills(hills: Hills, paint: Paint, uniforms: Record<string, 
     /** The picture of the land, parks and streets, for what lies on the ground beside them. */
     paint: { uPaint: map, uHalf: material.uniforms.uHalf },
     follow: patches?.follow ?? level?.follow,
+    /** Each makes one piece of the ground. Empty when the ground was made at once. */
+    pieces: (pieces ?? []).map((bounds) => () => {
+      if (closed) return;
+      mesh.add(baseOf(bounds, true));
+    }),
     status: () => patches?.status() ?? null,
     /** Paints the land, parks and streets into one picture, once. Where nothing is painted, the sea shows. */
     draw(renderer: THREE.WebGLRenderer, small: boolean) {

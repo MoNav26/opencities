@@ -39,7 +39,7 @@ export function terrainGrid({ half, across, fine }: Hills, heights: Float32Array
   };
 
   /** The ground of a box. With `only`, a list of finer squares, it holds nothing else. It writes into `places` where the six numbers of each square named there are in the index. */
-  function exact({ x0, z0, x1, z1 }: Bounds, compact = false, only?: number[], places?: Map<number, number>) {
+  function exact({ x0, z0, x1, z1 }: Bounds, compact = false, only?: number[], places?: Map<number, number>, lightPastEdge = false) {
     const width = only ? 0 : x1 - x0 + 1, depth = only ? 0 : z1 - z0 + 1, n = fine?.across ?? 1, w = n + 1;
     const inside: [number, number][] = only?.map((k) => [k % across, Math.floor(k / across)]) ?? [];
     if (!only && finer?.size) for (let j = z0; j < z1; j++) for (let i = x0; i < x1; i++) if (finer.has(j * across + i)) inside.push([i, j]);
@@ -103,6 +103,11 @@ export function terrainGrid({ half, across, fine }: Hills, heights: Float32Array
       return at(i, j) + (at(i + di, j + dj) - at(i, j)) / n;
     };
     const lit = new Set(only ? [] : inside.flatMap(([i, j]) => [j * across + i, j * across + i + 1, (j + 1) * across + i, (j + 1) * across + i + 1]));
+    // Finer ground just past the edge of a piece lights the corners along that edge too, or the piece beside it would show a line.
+    if (!only && lightPastEdge && finer?.size) for (let j = Math.max(0, z0 - 1); j <= Math.min(last - 1, z1); j++) for (let i = Math.max(0, x0 - 1); i <= Math.min(last - 1, x1); i++) {
+      if ((i >= x0 && i < x1 && j >= z0 && j < z1) || !finer.has(j * across + i)) continue;
+      for (const [a, b] of [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]]) if (a >= x0 && a <= x1 && b >= z0 && b <= z1) lit.add(b * across + a);
+    }
     for (const c of lit) {
       const i = c % across, j = Math.floor(c / across), own = (j - z0) * width + i - x0, p = (place ? place[own] : own) * 3, x = step(i, j, -1, 0) - step(i, j, 1, 0), z = step(i, j, 0, -1) - step(i, j, 0, 1), long = Math.hypot(x, 2 * small, z);
       normals[p] = x / long; normals[p + 1] = (2 * small) / long; normals[p + 2] = z / long;
@@ -210,10 +215,10 @@ function chooser(count: number, box: (i: number) => THREE.Box3, fine: (i: number
   };
 }
 
-/** Draws the squares with level roads near the visitor, in place of the same ones in `whole`, the ground of the entire map. One patch changes at a time, so no frame waits for all of them. */
-export function levelPatches({ half, across }: Hills, grid: ReturnType<typeof terrainGrid>, /** Where each of the squares is in the index of `whole`. */ places: ReadonlyMap<number, number>, whole: THREE.Mesh, material: THREE.ShaderMaterial) {
-  const index = whole.geometry.index!, cell = (2 * half) / (across - 1), side = Math.ceil((across - 1) / PATCH_CELLS), own = new Map<number, number[]>();
-  for (const square of places.keys()) {
+/** Draws the squares with level roads near the visitor, replacing triangles in their owning ground meshes. Only one patch is built per frame. */
+export function levelPatches({ half, across }: Hills, grid: ReturnType<typeof terrainGrid>, squares: number[], owners: ReadonlyMap<number, { index: THREE.BufferAttribute; offset: number }>, whole: THREE.Object3D, material: THREE.ShaderMaterial) {
+  const cell = (2 * half) / (across - 1), side = Math.ceil((across - 1) / PATCH_CELLS), own = new Map<number, number[]>();
+  for (const square of squares) {
     const patch = Math.floor(Math.floor(square / across) / PATCH_CELLS) * side + Math.floor((square % across) / PATCH_CELLS), list = own.get(patch);
     if (list) list.push(square); else own.set(patch, [square]);
   }
@@ -225,15 +230,19 @@ export function levelPatches({ half, across }: Hills, grid: ReturnType<typeof te
   });
   /** Takes the plain squares of a patch out of the whole ground, or puts them back. */
   const swap = (squares: number[], out: boolean) => {
-    let from = Infinity, to = 0;
+    const ranges = new Map<THREE.BufferAttribute, { from: number; to: number }>();
     for (const square of squares) {
-      const at = places.get(square)!;
+      const { index, offset: at } = owners.get(square)!;
       if (out) { kept.set(square, index.array.slice(at, at + 6)); index.array.fill(index.array[at], at, at + 6); }
       else { index.array.set(kept.get(square)!, at); kept.delete(square); }
-      from = Math.min(from, at); to = Math.max(to, at + 6);
+      const range = ranges.get(index);
+      if (range) { range.from = Math.min(range.from, at); range.to = Math.max(range.to, at + 6); }
+      else ranges.set(index, { from: at, to: at + 6 });
     }
-    index.addUpdateRange(from, to - from);
-    index.needsUpdate = true;
+    for (const [index, { from, to }] of ranges) {
+      index.addUpdateRange(from, to - from);
+      index.needsUpdate = true;
+    }
   };
   const drop = (p: (typeof patches)[number]) => { p.mesh!.removeFromParent(); p.mesh!.geometry.dispose(); p.mesh = null; };
   const near = chooser(patches.length, (i) => patches[i].box, (i) => !!patches[i].mesh);
@@ -241,7 +250,7 @@ export function levelPatches({ half, across }: Hills, grid: ReturnType<typeof te
   return {
     follow(eye: Point, target: Point, distance: number) {
       if (closed) return;
-      const wanted = near(eye, target, distance), next = wanted.find((i) => !patches[i].mesh), keep = new Set(wanted);
+      const wanted = near(eye, target, distance), next = wanted.find((i) => !patches[i].mesh && patches[i].squares.every((square) => owners.has(square))), keep = new Set(wanted);
       for (const [i, p] of patches.entries()) if (p.mesh && !keep.has(i)) { drop(p); swap(p.squares, false); }
       if (next === undefined) return;
       const p = patches[next];

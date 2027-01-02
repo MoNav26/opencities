@@ -135,3 +135,46 @@ test("the ground of the whole map says where each level square is, also beside a
   }
   assert.equal(new Set(places.values()).size, 3);
 });
+
+test("level patches replace and restore road squares across deferred ground pieces", (t) => {
+  const across = 81, half = 800, n = 5, step = 20;
+  const delta = (list) => list.map((v, i) => v - (list[i - 1] ?? 0));
+  const height = (x, z) => 4000 - 4 * z + (x % step !== 0 && z % step !== 0 && z > 100 ? 20 : 0);
+  const squares = Array.from({ length: across ** 2 }, (_, i) => i).filter((i) => {
+    const x = i % across, z = Math.floor(i / across);
+    return x < 80 && z < 80 && Math.abs(z - 40) > 4 && !(x === 39 && z === 46);
+  });
+  const corners = Array.from({ length: across ** 2 }, (_, i) => height(i % across * step - half, Math.floor(i / across) * step - half));
+  const steps = squares.flatMap((i) => Array.from({ length: n ** 2 }, (_, k) =>
+    height(i % across * step - half + k % n * 4, Math.floor(i / across) * step - half + Math.floor(k / n) * 4)));
+  const scene = { hills: { across, half, steps: delta(corners), fine: { across: n, squares: delta(squares), steps: delta(steps) } }, roads: [[8, -1400, 6, 1400, 6]] };
+  const natural = groundOf(structuredClone(scene.hills));
+  smoothPlace(scene, { center: [0, 0] }, { groundOf });
+  const hills = opened(scene), ground = groundOf(hills), terrain = buildHills(hills, [], {});
+  t.after(terrain.dispose);
+  assert.equal(terrain.pieces.length, 64);
+  assert.equal(terrain.mesh.children.length, 0);
+  for (const make of terrain.pieces) make();
+  const bases = [...terrain.mesh.children], points = [[-1.3, -6.2], [1.3, -6.2]];
+  const normals = bases.flatMap(({ geometry }) => {
+    const { position: p, normal: n } = geometry.attributes;
+    return Array.from({ length: p.count }, (_, i) => i)
+      .filter((i) => p.getX(i) === 0 && p.getZ(i) === 120)
+      .map((i) => [n.getX(i), n.getY(i), n.getZ(i)]);
+  });
+  assert.ok(normals.length >= 2);
+  assert.ok(normals.every((normal) => normal.every((v, i) => Math.abs(v - normals[0][i]) < 0.02)));
+  const seen = (height) => { for (const [x, z] of points) {
+    const layers = drawnAt(terrain.mesh.children, x, z);
+    assert.equal(layers.length, 1, `layers at ${x}, ${z}`);
+    assert.ok(Math.abs(layers[0] - height(x, z)) < 0.01);
+  } };
+  assert.ok(points.every(([x, z]) => Math.abs(ground(x, z) - natural(x, z)) > 0.5));
+  seen(natural);
+  for (let i = 0; i < 9; i++) terrain.follow({ x: 0, z: 0 }, { x: 0, z: 0 }, 60);
+  assert.ok(bases.filter(({ geometry }) => geometry.index.version > 0).length >= 2);
+  seen(ground);
+  terrain.follow({ x: 0, z: 9000 }, { x: 0, z: 9000 }, 9000);
+  assert.equal(terrain.mesh.children.length, bases.length);
+  seen(natural);
+});
