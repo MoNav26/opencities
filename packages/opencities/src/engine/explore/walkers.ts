@@ -4,6 +4,7 @@ import type { SceneData } from "../build.ts";
 import { rollOf } from "../facades.ts";
 import type { Ground } from "../hills.ts";
 import type { Body } from "../traffic.ts";
+import { busynessOf } from "./busyness.ts";
 import { LIMIT, loadCrowd } from "./crowd.ts";
 import { footpaths, type Path } from "./walks.ts";
 import type { Roads } from "./roads.ts";
@@ -14,7 +15,7 @@ import type { Furnishing } from "./things.ts";
 
 // Jetpack City's street walkers, adapted to OpenCities' local street and collision
 // grids. These are scenery, never participants in a live room.
-export type MapData = Pick<SceneData, "water" | "islands" | "land" | "inland" | "green" | "reach">;
+export type MapData = Pick<SceneData, "water" | "islands" | "land" | "inland" | "green" | "reach" | "buildings" | "roads" | "sand">;
 type Clearance = (x: number, z: number, r: number) => boolean;
 type Walker = { path: Path; who: number; way: string; rest: string; speed: number; along: number; side: number; dir: number; yaw: number; distance: number; pause: number; offset: number; /** The way the ground leans under somebody who sits on it. */ up?: THREE.Vector3 };
 const RANGE = 100, AGAIN = 16;
@@ -53,7 +54,7 @@ const pick = (list: string[], t: number) => list[Math.floor(t * list.length)];
 const rest: Record<string, string> = { walk: "standL", run: "standR", stroll: "pockets", sip: "drink", text: "read", shelter: "brolly" };
 
 /** A fixed seed per stretch keeps the same neighbors when the view moves. */
-export function residents(paths: Path[], count: number, most: number, lawn: Clearance, rain: boolean) {
+export function residents(paths: Path[], count: number, most: number, lawn: Clearance, rain: boolean, busy?: (x: number, z: number) => number) {
   const people: Walker[] = [];
   for (const stretch of paths) {
     if (people.length >= most) break;
@@ -62,7 +63,10 @@ export function residents(paths: Path[], count: number, most: number, lawn: Clea
     const groups = Math.max(1, Math.round(stretch.long / 10)), length = stretch.long / groups;
     for (let i = 0; i < groups && people.length < most; i++) {
       const x = stretch.x + stretch.dx * length * i, z = stretch.z + stretch.dz * length * i;
-      place(groups === 1 ? stretch : { ...stretch, x, z, long: length, seed: rollOf(x, z) });
+      const path = groups === 1 ? stretch : { ...stretch, x, z, long: length, seed: rollOf(x, z) };
+      // The stretch keeps its seed. A quiet block keeps only the groups whose seed is under its score.
+      if (busy && path.seed > busy(x, z)) continue;
+      place(path);
     }
   }
   function place(path: Path) {
@@ -126,13 +130,14 @@ export function advance(p: Walker, dt: number, x: number, z: number, others: Wal
   return p.way;
 }
 
-export async function walkers({ url, signal, scene, map: data, roads, paths: mapped, parks, benches, dark = () => false, snowy = () => false, ground, floor, clear, small, country }: { url: string; signal: AbortSignal; scene: THREE.Scene; map: MapData; roads: Roads; paths: Paths | undefined; /** Where people walk and sit in its parks. */ parks?: Parks | null; /** The street furniture that stands around the visitor now. */ benches?: () => readonly Furnishing[]; /** Few sit on a lawn at night, and nobody in the snow. */ dark?: () => boolean; snowy?: () => boolean; ground: Ground; /** The ground with its paving, which their feet stand on. */ floor: Ground; clear: Clearance; small: boolean; country: boolean }) {
+export async function walkers({ url, signal, scene, map: data, roads, paths: mapped, parks, benches, shops = [], stations = [], landmarks = [], dark = () => false, snowy = () => false, ground, floor, clear, small, country }: { url: string; signal: AbortSignal; scene: THREE.Scene; map: MapData; roads: Roads; paths: Paths | undefined; /** Where people walk and sit in its parks. */ parks?: Parks | null; /** The street furniture that stands around the visitor now. */ benches?: () => readonly Furnishing[]; shops?: { x: number; z: number }[]; stations?: { x: number; z: number }[]; landmarks?: { x: number; z: number }[]; /** Few sit on a lawn at night, and nobody in the snow. */ dark?: () => boolean; snowy?: () => boolean; ground: Ground; /** The ground with its paving, which their feet stand on. */ floor: Ground; clear: Clearance; small: boolean; country: boolean }) {
   const crowd = await loadCrowd(url, signal);
   if (signal.aborted) { crowd.dispose(); return null; }
   const wet = withinRings(data.water), island = withinRings(data.islands), land = !data.inland && data.land.length ? withinRings(data.land) : null;
   const green = withinRings(data.green), inPark = parks?.parks.length ? withinRings(parks.parks) : null, off = withinRings(parks?.off ?? []);
   // The walks of parks join the ones that a few places draw with their streets.
   const paths = parks ? { cycles: [], blue: [], ...mapped, walk: [...(mapped?.walk ?? []), ...parks.walks], plazas: [...(mapped?.plazas ?? []), ...parks.squares] } as Paths : mapped;
+  const busyAt = busynessOf(data, shops, stations, landmarks, roads, paths?.walk ?? [], paths?.plazas ?? [], inPark, ground);
   const dry = (x: number, z: number) => ((!land || land(x, z)) && !wet(x, z)) || island(x, z);
   const safe = (x: number, z: number, r: number) => Math.max(Math.abs(x), Math.abs(z)) + r < data.reach && dry(x, z) && dry(x - r, z) && dry(x + r, z) && dry(x, z - r) && dry(x, z + r) && clear(x, z, r);
   const find = footpaths(roads, paths, ground, safe, country);
@@ -174,7 +179,8 @@ export async function walkers({ url, signal, scene, map: data, roads, paths: map
         const distance = (p: Path) => Math.hypot(p.x + p.dx * p.long / 2 - cx, p.z + p.dz * p.long / 2 - cz);
         const paths = value.sort((a, b) => distance(a) - distance(b));
         // Keep people moving outside the frame, but reserve the draw budget for those in view.
-        const next = residents(paths, crowd.count, most * 6, lawn, raining);
+        const night = dark();
+        const next = residents(paths, crowd.count, most * 6, lawn, raining, (x, z) => busyAt(x, z, night, raining));
         people = next.map((p) => people.find((old) => old.path.seed === p.path.seed && old.way === p.way && old.side === p.side && old.path.long === p.path.long) ?? p);
       }
       for (const until = performance.now() + SEARCH; !search && sitting && performance.now() < until;) {
@@ -184,7 +190,8 @@ export async function walkers({ url, signal, scene, map: data, roads, paths: map
         const away = (p: Seated) => Math.hypot(p.x - at.x, p.z - at.z);
         // Nobody sits down on top of somebody who already stands or sits beside a path.
         const taken = people.filter((p) => !p.speed).map((p) => spotOf(p, p.along));
-        seated = value.filter((p) => taken.every((q) => Math.hypot(p.x - q.x, p.z - q.z) > 1)).sort((a, b) => away(a) - away(b)).map((p) => seated.find((old) => old.path.seed === p.seed && old.way === p.way) ?? settled(p));
+        const night = dark();
+        seated = value.filter((p) => p.seed <= busyAt(p.x, p.z, night, raining) && taken.every((q) => Math.hypot(p.x - q.x, p.z - q.z) > 1)).sort((a, b) => away(a) - away(b)).map((p) => seated.find((old) => old.path.seed === p.seed && old.way === p.way) ?? settled(p));
       }
       crowd.begin();
       if (camera) view.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
