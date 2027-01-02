@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -40,4 +40,12 @@ test("the commit adds whole pictures of places on main, and changes nothing else
   assert.equal(git("rev-parse", `${made.sha}^`), main);
   assert.deepEqual(git("diff", "--name-status", main, made.sha).split("\n"), ["A\tplaces/es/one/preview-small.webp", "A\tplaces/es/one/preview.jpg"]);
   assert.equal(commit(repo, made.sha, shots), null);
+});
+
+test("the browser never runs beside the key, and only main's own code gets it", () => {
+  const job = readFileSync(new URL("../../.github/workflows/pictures.yml", import.meta.url), "utf8"), [before, send] = job.split(/^ {2}send:$/m);
+  assert.doesNotMatch(before, /secrets\.|environment:/);
+  assert.match(send, /environment: merge/);
+  assert.doesNotMatch(send, /npm (ci|install)|pictures\.mjs \$/);
+  assert.match(before, /github\.ref == 'refs\/heads\/main'/);
 });
